@@ -14,7 +14,8 @@ const HELP = `Bounded MoonMetamath performance measurements (Node 24).
 
 node scripts/performance.mjs --engine PATH.mjs --datasets hol,nf,set --out UNIQUE_DIR
   --lock PATH           default benchmarks/databases.lock.json
-  --mode verify|workbench  default workbench (load, verify, fixed safe interactions)
+  --mode verify|workbench|interaction  default workbench
+  --goal-report legacy|included  interaction only; default legacy
   --engine-meta PATH    optional frozen build provenance JSON, retained verbatim + SHA256
   --repetitions N       default 3 fresh, sequential subprocesses; stop cell on first failure
   --timeout-ms N        default 120000, hard parent deadline per entire subprocess
@@ -32,6 +33,12 @@ create_goal once with the target's public goal. The deterministic fresh label is
 moonmm-perf-goal-v1. Core limits are omitted unless --max-operations is explicit;
 then only load/verify/start/create_goal receive that limit. A diagnostic profile
 with larger limits must be reported separately from the default profile.
+
+Interaction uses agent-interaction-v1: theorem metadata pages of 100, fixed rule
+queries, then create_goal -> report -> all metadata -> start/rules -> cleanup.
+legacy obtains the created report with verify; included requires create_goal's
+include_report:true result and never falls back to verify. Query and chain wall
+times exclude journal writes. The created incomplete goal is an expected result.
 
 Output directory must not exist. summary.json and per-sample result JSON are validated
 and atomically renamed; raw JSONL telemetry and stdout/stderr remain after failures.
@@ -90,8 +97,34 @@ export function validateRow(row) {
     for (const name of ['read', 'checksum', 'decode', 'engine_import', 'serialization', 'load', 'verify']) if (!row.phases.some(p => p.name === name)) throw new Error(`Completed sample lacks ${name} phase.`);
     if (row.peak_rss?.unit !== 'KiB' || !(row.peak_rss.value > 0)) throw new Error('Completed sample lacks process peak RSS.');
     if (!/^[a-f0-9]{64}$/.test(row.engine?.sha256 ?? '') || !row.environment?.node || !row.profile || !row.git || !row.toolchain) throw new Error('Completed sample lacks provenance.');
+    if (row.profile.mode === 'interaction') validateInteraction(row);
   }
   return row;
+}
+
+function validateInteraction(row) {
+  const value = row.interaction, strategy = row.profile.goal_report;
+  if (!value || !['legacy', 'included'].includes(strategy) || value.goal_report !== strategy || row.workload.program !== 'agent-interaction-v1' || value.page_size !== 100) throw new Error('Completed interaction lacks its workload/report strategy.');
+  const count = row.verify.proof_count, pages = Math.max(1, Math.ceil(count / 100));
+  if (count < 1 || row.verify.outcome !== 'valid') throw new Error('Completed interaction requires a valid original target.');
+  for (const name of ['original', 'created']) {
+    const collection = value[name];
+    if (!collection || collection.theorem_total !== count || collection.collected_count !== count || collection.page_count !== pages || collection.metadata_checked !== true || !Number.isFinite(collection.collection_wall_ms) || collection.collection_wall_ms < 0) throw new Error(`Completed interaction has invalid ${name} collection counts.`);
+  }
+  const report = value.created.verify;
+  if (!report || report.outcome !== 'incomplete' || report.complete !== false || report.proof_count !== count || report.verified_count !== count - 1 || report.incomplete_count !== 1 || report.invalid_count !== 0 || report.not_checked_count !== 0 || !Number.isSafeInteger(report.declaration_count) || report.declaration_count < count || !Array.isArray(report.diagnostics) || report.diagnostics.length !== 1 || report.diagnostics[0].code !== 'IncompleteProof') throw new Error('Completed interaction has invalid created incomplete proof counts/report.');
+  if (value.created.report_source !== (strategy === 'legacy' ? 'verify' : 'create_goal') || !Number.isFinite(value.created.chain_wall_ms) || value.created.chain_wall_ms < 0 || value.cleanup?.closed_sessions !== 2 || value.cleanup?.unloaded_databases !== 2 || value.cleanup.errors.length) throw new Error('Completed interaction lacks a complete created chain/cleanup.');
+  const names = ['theorems.first', 'theorems.last', 'theorems.collect', 'original.start', 'theorems.query', 'rules.empty', 'rules.query', 'rules.typecode', 'create_goal', 'created.theorems.collect', 'created.start', 'created.rules', 'cleanup.original.close_session', 'cleanup.created.close_session', 'cleanup.original.unload_database', 'cleanup.created.unload_database', ...(strategy === 'legacy' ? ['created.verify'] : [])];
+  if (!value.stages || Object.keys(value.stages).length !== names.length || (strategy === 'included' && row.phases.some(p => p.name === 'created.verify'))) throw new Error('Completed interaction has missing or unexpected stages.');
+  for (const name of names) {
+    const stage = value.stages[name], phase = row.phases.find(p => p.name === name);
+    const requests = name.endsWith('theorems.collect') ? pages : 1;
+    if (!stage || !phase || phase.scope !== 'host_interaction' || phase.duration_ms !== stage.wall_ms || stage.request_count !== requests) throw new Error(`Completed interaction lacks measured ${name} requests.`);
+    for (const key of ['serialization_ms', 'dispatch_ms', 'response_parse_ms', 'wall_ms']) if (!Number.isFinite(stage[key]) || stage[key] < 0) throw new Error(`Invalid interaction ${name}.${key}.`);
+    for (const key of ['request_bytes', 'response_bytes']) if (!Number.isSafeInteger(stage[key]) || stage[key] <= 0) throw new Error(`Invalid interaction ${name}.${key}.`);
+  }
+  const chain = row.phases.find(p => p.name === 'created.chain');
+  if (!chain || chain.scope !== 'host_chain' || chain.duration_ms !== value.created.chain_wall_ms || value.original.collection_wall_ms !== value.stages['theorems.collect'].wall_ms || value.created.collection_wall_ms !== value.stages['created.theorems.collect'].wall_ms) throw new Error('Interaction wall times disagree with measured phases.');
 }
 
 export function summarize(rows) {
@@ -120,7 +153,7 @@ function command(file, args, env) {
 }
 function options(args) {
   if (args.includes('--help')) return null;
-  const allowed = new Set(['--engine', '--engine-meta', '--lock', '--datasets', '--out', '--mode', '--repetitions', '--timeout-ms', '--heap-mib', '--max-operations']);
+  const allowed = new Set(['--engine', '--engine-meta', '--lock', '--datasets', '--out', '--mode', '--goal-report', '--repetitions', '--timeout-ms', '--heap-mib', '--max-operations']);
   const result = { lock: 'benchmarks/databases.lock.json', mode: 'workbench', repetitions: 3, timeout_ms: 120000, heap_mib: 512 };
   const seen = new Set();
   for (let i = 0; i < args.length; i += 2) {
@@ -134,8 +167,14 @@ function options(args) {
     result[name] = Number(result[name]);
     if (!Number.isSafeInteger(result[name]) || result[name] <= 0) throw new Error(`${name} must be a positive safe integer.`);
   }
-  if (!['verify', 'workbench'].includes(result.mode)) throw new Error('--mode must be verify or workbench.');
+  if (!['verify', 'workbench', 'interaction'].includes(result.mode)) throw new Error('--mode must be verify, workbench or interaction.');
+  if (seen.has('--goal-report') && result.mode !== 'interaction') throw new Error('--goal-report is only supported by --mode interaction.');
+  if (result.mode === 'interaction') {
+    result.goal_report ??= 'legacy';
+    if (!['legacy', 'included'].includes(result.goal_report)) throw new Error('--goal-report must be legacy or included.');
+  }
   result.overrides = { repetitions: seen.has('--repetitions'), timeout_ms: seen.has('--timeout-ms'), heap_mib: seen.has('--heap-mib'), mode: seen.has('--mode'), max_operations: seen.has('--max-operations') };
+  if (result.mode === 'interaction') result.overrides.goal_report = seen.has('--goal-report');
   return result;
 }
 function validateLock(lock) {
@@ -177,8 +216,13 @@ async function sample(config, out, prefix) {
     peak_rss: childRow?.peak_rss && !timedOut && result.exitCode === 0 ? childRow.peak_rss : { value: null, unit: 'KiB', scope: 'node_process', collection: 'process.resourceUsage().maxRSS', observed_lower_bound_kib: lastMemory?.process_max_rss_kib ?? null, complete: false },
     failure: childRow?.failure ?? error ?? (status === 'completed' ? null : status), telemetry_problems: journal.problems, logs: paths
   };
+  if (config.profile.mode === 'interaction') row.interaction = childRow?.interaction ?? journal.events.findLast(e => e.type === 'interaction_report')?.data ?? null;
   if (journal.problems.length && row.status === 'completed') { row.status = 'host_failure'; row.failure = `Invalid telemetry: ${journal.problems.join(', ')}`; }
-  validateRow(row);
+  try { validateRow(row); } catch (error) {
+    if (config.profile.mode !== 'interaction' || row.status !== 'completed') throw error;
+    row.status = 'host_failure'; row.failure = `Invalid interaction result: ${error.message}`;
+    validateRow(row);
+  }
   atomicJson(join(out, paths.result), row);
   return row;
 }
@@ -193,6 +237,7 @@ export async function main(args = process.argv.slice(2)) {
   if (new Set(ids).size !== ids.length || ids.some(id => !lock.files.some(f => f.id === id))) throw new Error('--datasets must select distinct IDs present in the lock.');
   const datasets = ids.map(id => lock.files.find(f => f.id === id));
   for (const d of datasets) if (opts.mode === 'workbench' && (!d.workload?.target_label || typeof d.workload.query !== 'string' || !Array.isArray(d.workload.actions) || !d.workload.actions.length || d.workload.actions.some(a => a.operation !== 'apply_label' || typeof a.label !== 'string' || !a.label))) throw new Error(`Locked workbench workload invalid: ${d.id}`);
+  for (const d of datasets) if (opts.mode === 'interaction' && (typeof d.workload?.target_label !== 'string' || !d.workload.target_label || typeof d.workload.query !== 'string')) throw new Error(`Locked interaction workload invalid: ${d.id}`);
   const enginePath = resolve(root, opts.engine), engineBytes = readFileSync(enginePath);
   let provided = null, metaPath = null, metaSha = null;
   if (opts.engine_meta) { metaPath = resolve(root, opts.engine_meta); const bytes = readFileSync(metaPath); provided = JSON.parse(bytes); metaSha = sha256(bytes); }
@@ -207,11 +252,13 @@ export async function main(args = process.argv.slice(2)) {
   mkdirSync(dirname(out), { recursive: true });
   mkdirSync(out); // Refuse accidental append/overwrite of any existing run.
   const report = { schema_version: 1, created_at: new Date().toISOString(), engine, harness, source: lock.source, lock: { path: lockPath, sha256: sha256(lockBytes) }, environment, git, toolchain: toolchainInfo, profile: { heap_mib: opts.heap_mib, timeout_ms: opts.timeout_ms, repetitions: opts.repetitions, mode: opts.mode, overrides: opts.overrides, core_limits: opts.max_operations === undefined ? 'unchanged_defaults' : { max_operations: opts.max_operations }, sequential: true }, cells: [] };
+  if (opts.mode === 'interaction') report.profile.goal_report = opts.goal_report;
   for (const dataset of datasets) {
     const cell = { dataset_id: dataset.id, mode: opts.mode, samples: [], stopped_on_first_failure: false };
     report.cells.push(cell);
     for (let repetition = 1; repetition <= opts.repetitions; repetition++) {
       const config = { dataset: { ...dataset, path: resolve(root, dataset.path) }, source: lock.source, lock: report.lock, engine, harness, git, toolchain: toolchainInfo, environment, profile: report.profile, repetition, workload: { ...dataset.workload, program: 'safe-public-operations-v1', batch_repeats: 5, fresh_label: 'moonmm-perf-goal-v1' } };
+      if (opts.mode === 'interaction') config.workload = { target_label: dataset.workload.target_label, query: dataset.workload.query, program: 'agent-interaction-v1', page_size: 100, rule_page_size: 20, fresh_label: 'moonmm-perf-goal-v1', goal_report: opts.goal_report };
       const row = await sample(config, out, `${dataset.id}.${opts.mode}.${repetition}`);
       cell.samples.push(row);
       console.log(`${dataset.id} ${opts.mode} ${repetition}/${opts.repetitions}: ${row.status}`);

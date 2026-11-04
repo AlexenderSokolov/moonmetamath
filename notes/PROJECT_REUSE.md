@@ -1,5 +1,13 @@
 # MoonMetamath 实现与复用卡片
 
+## 2026-11-04：报告复用与定理分页本地完成
+
+用户明确要求连续完成 T5/T6/T7，由 Codex 实施并整合。基于既有性能 runner 增加 interaction 与 legacy/included 报告策略；私有 create_goal_with_report 保留本次实际验证报告，公开 create_goal 签名不变，wire 通过 include_report 显式启用。Web 使用该报告，保存恢复仍执行验证；坏报告先校验再替换状态，失败释放候选库。MMDatabase 的私有 theorem_indices 在成功解析后精确分配，只存真实声明位置；空查询使用索引，状态即时读取，非空查询保持原语义。
+
+最终引擎 619affad…，核心双后端各 151、宿主 117、fixtures 79、含完整 set.mm 的浏览器 24 项及大库导出官方 C 验证通过。set 新目标调用链三次中位数 19.30→10.98 秒，T7 独立全页收集 1.53→0.187 秒；hol 查询未达效果目标。初始组合的 512 MiB 总耗时 +45.13% 保留；精确分配候选的新一对为 +12.60%、RSS +4264 KiB，均在原门槛内，但两轮差异未建立因果解释。
+
+代码由 codex/large-library-interaction 整合为 0.8.0。开发验收入口为 artifacts/proof-diagnostics-large-library/20261104-t5-t7/HANDOFF.md 与 result.json，完整比较在 docs/PERFORMANCE.md，40 个逐样本摘要随 benchmarks/results/v0.8.0.json 分发。用户追加授权覆盖三项连续执行及计划中的2048 MiB interaction，随后明确授权提交、推送、发布和线上验收；verify 的512 MiB门槛保持。发布结果使用 artifacts/publication-v08/publication.json。
+
 ## 2026-11-04：证明错误按需定位与资源恢复
 
 Claude Code / DeepSeek 实施，Codex 审查整合。首次为每个 proof token 保留偏移数组，导致锁定 set.mm 在 512 MiB old-space 下加载 OOM；失败候选保留于 artifacts/proof-diagnostics-large-library/20261103-145935。恢复方案使用 src/core/lexer.mbt 的私有有界游标和 proof_location.mbt：错误时从声明起点扫描到指定 proof 索引，同时得到行列；成功路径不保留位置数组。诊断重扫复用已加载源，独立于会话词法额度，不消耗执行或事件保留预算。

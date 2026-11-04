@@ -34,6 +34,7 @@ pub struct MMDecl {
 ///|
 pub struct MMDatabase {
   priv statements : Array[MMDecl]
+  priv theorem_indices : Array[Int]
   priv labels : Map[String, Int]
   priv entry : String
   priv sources : Array[(String, String)]

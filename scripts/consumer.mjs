@@ -32,6 +32,7 @@ writeFileSync(join(consumer, 'moon.pkg'), `import {\n  "${moduleName}",\n  "moon
 const load = { schema_version: 1, request_id: 'consumer-load', operation: 'load', entry: 'consumer.mm', sources: [{ source_id: 'consumer.mm', text: '$c |- a $. ax $a |- a $. th $p |- a $= ax $.' }] };
 const exportLabel = `consumer-export-${Date.now()}`;
 const summaryQuery = Number(requestedVersion.split('.')[0]) > 0 || Number(requestedVersion.split('.')[1]) >= 6;
+const includedReport = Number(requestedVersion.split('.')[0]) > 0 || Number(requestedVersion.split('.')[1]) >= 8;
 const workbench = requestedVersion.split('.').slice(0,2).map(Number).some((n,i)=>i===0?n>0:n>=2);
 writeFileSync(join(consumer, 'main.mbt'), `///|
 fn field(value : Json, key : String) -> Json {
@@ -79,7 +80,7 @@ ${workbench ? `  let _ = action("rules", [("database_id", database_id), ("target
   let _ = action("rewind", [("session_id", session_id), ("successful_step_count", Json::number(0.0))])
   let _ = action("preview", [("session_id", session_id), ("label", Json::string("ax"))])
   let _ = action("inspect", [("session_id", session_id)])
-  let created = action("create_goal", [("database_id", database_id), ("context_label", Json::string("th")), ("new_label", Json::string("consumer-goal")), ("goal", Json::array([Json::string("|-"), Json::string("a")]))])
+  let created = action("create_goal", [("database_id", database_id), ("context_label", Json::string("th")), ("new_label", Json::string("consumer-goal")), ("goal", Json::array([Json::string("|-"), Json::string("a")]))${includedReport ? ', ("include_report", Json::boolean(true))' : ''}])
   let goal_db = field(field(created, "data"), "database_id")
   let goal_started = action("start", [("database_id", goal_db), ("target_label", Json::string("consumer-goal"))])
   let goal_session = field(field(goal_started, "data"), "session_id")
@@ -138,6 +139,13 @@ try {
       assert.equal(records[8].data.event.label,'ax');assert.deepEqual(records[8].data.view.stack,[['|-','a']]);
       assert.deepEqual(records[9].data.view.stack,[]);assert.equal(records[9].data.view.successful_step_count,0);
       assert.equal(records[10].data.target_label,'consumer-goal');assert.deepEqual(records[10].data.goal,['|-','a']);
+      if (includedReport) {
+        const report = records[10].data.report;
+        assert.equal(report.outcome, 'incomplete'); assert.equal(report.complete, false);
+        assert.equal(report.proof_count, 1); assert.equal(report.verified_count, 0);
+        assert.equal(report.incomplete_count, 1); assert.equal(report.invalid_count, 0); assert.equal(report.not_checked_count, 0);
+        assert.equal(report.diagnostics.length, 1); assert.equal(report.diagnostics[0].code, 'IncompleteProof');
+      }
       assert.equal(records[11].data.view.target_label,'consumer-goal');assert.equal(records[13].data.view.state,'complete');
       assert.match(records[14].data.text,/consumer-new-export \$p \|- a \$= ax \$\./);assert.doesNotMatch(records[14].data.text,/\bconsumer-goal\s+\$p/);
       writeFileSync(join(work,`${target}-new-goal-export.mm`),records[14].data.text);

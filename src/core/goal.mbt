@@ -19,6 +19,20 @@ pub fn create_goal(
   goal : Array[String],
   limits : Limits,
 ) -> Result[MMCreatedGoal, MMError] {
+  match create_goal_with_report(db, context_label, new_label, goal, limits) {
+    Ok((created, _)) => Ok(created)
+    Err(error) => Err(error)
+  }
+}
+
+///|
+fn create_goal_with_report(
+  db : MMDatabase,
+  context_label : String,
+  new_label : String,
+  goal : Array[String],
+  limits : Limits,
+) -> Result[(MMCreatedGoal, MMReport), MMError] {
   let context = match start_proof(db, context_label, limits) {
     Ok(s) => s
     Err(e) => return Err(e)
@@ -101,13 +115,18 @@ pub fn create_goal(
     Err(e) => return Err(e)
   }
   let view = inspect_session(created)
-  Ok({
-    database,
-    target_label: new_label,
-    entry,
-    sources,
-    goal: view.goal,
-    active_hypotheses: view.active_hypotheses,
-    disjoint: target.active_disjoint.copy(),
-  })
+  Ok(
+    (
+      {
+        database,
+        target_label: new_label,
+        entry,
+        sources,
+        goal: view.goal,
+        active_hypotheses: view.active_hypotheses,
+        disjoint: target.active_disjoint.copy(),
+      },
+      report,
+    ),
+  )
 }

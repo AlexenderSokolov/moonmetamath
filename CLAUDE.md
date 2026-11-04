@@ -2,9 +2,9 @@
 
 ## 本轮计划与交接（2026-11-04）
 
-用户指定由 **Claude Code 中的 DeepSeek 实施，Codex 事后审查、判断并整合**。R0—R4、P1 和本次授权的发布、线上验收均已完成。0.7.1 发布源码为 `7ac4de0`，CI `41778108583`；完整 set.mm 的原 512 MiB 资源证据保持有效。T5/T6/T7 继续暂停。
+T5/T6/T7 已完成本地实现、测量和组合验收。用户已明确授权提交、推送并发布新版本，Codex 正在连续完成 0.8.0 的 CI、Mooncakes、GitHub Release 和线上验收。当前分支 `codex/large-library-interaction`；最终 Windows 引擎 SHA256 为 `619affad…`。interaction 使用 2048 MiB，verify 的 512 MiB 门槛保持，原失败证据保留。
 
-- 当前后续计划：[0.7.1 之后的开发计划](docs/superpowers/plans/2026-11-04-post-v071-development.md)，仅规划，等待新的启动指令。[发布准备计划](docs/superpowers/plans/2026-11-04-diagnostics-release-readiness.md)已完成，发布证据保存在 `artifacts/publication-v071/`。
+- 完成记录：`artifacts/proof-diagnostics-large-library/20261104-t5-t7/HANDOFF.md`；实测与保留的回退见 [性能记录](docs/PERFORMANCE.md)。[后续计划](docs/superpowers/plans/2026-11-04-post-v071-development.md)的 T5/T6/T7 已执行，不重新启动。旧发布证据保存在 `artifacts/publication-v071/`。
 - 审查记录：`artifacts/proof-diagnostics-review/20261104/README.md`；原交接：`artifacts/proof-diagnostics-recovery/20261103-205834/HANDOFF.md`。
 - [原计划](docs/superpowers/plans/2026-11-03-proof-diagnostics-large-library.md)和[恢复计划](docs/superpowers/plans/2026-11-03-proof-diagnostics-memory-recovery.md)保留为历史任务依据；不要重开 T0/R0—R4，也不要自动恢复 T5/T6/T7。
 - 本轮本地修改、测试、证据及停止边界以当前用户指令和上述计划为准。历史上的提交、推送、发布、安装与全自动扩展授权不继承到本轮。

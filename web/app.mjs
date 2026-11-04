@@ -601,9 +601,20 @@ $('new-goal-form').addEventListener('submit', (event) => {
     const client = state.worker, previousSession = state.session, previousDatabase = state.db;
     let created = null, prepared = null, committed = false;
     try {
-      const response = await requestClient(client, 'create_goal', { database_id: previousDatabase, context_label: state.target.label, new_label, goal: goalText.split(/\s+/) });
+      const response = await requestClient(client, 'create_goal', { database_id: previousDatabase, context_label: state.target.label, new_label, goal: goalText.split(/\s+/), include_report: true });
       created = response.data;
-      const report = await requestClient(client, 'verify', { database_id: created.database_id });
+      const report = created.report;
+      const counts = ['declaration_count', 'proof_count', 'verified_count', 'invalid_count', 'incomplete_count', 'not_checked_count'];
+      if (!report || report.outcome !== 'incomplete' || report.complete !== false ||
+          counts.some(key => !Number.isSafeInteger(report[key]) || report[key] < 0) ||
+          report.incomplete_count !== 1 || report.invalid_count !== 0 || report.not_checked_count !== 0 ||
+          report.proof_count !== report.verified_count + 1 || !Array.isArray(report.diagnostics) ||
+          report.diagnostics.length !== 1 || report.diagnostics.some(item =>
+            !item || item.code !== 'IncompleteProof' || typeof item.message !== 'string' || typeof item.source !== 'string' ||
+            !['start', 'end', 'line', 'column'].every(key => Number.isSafeInteger(item[key])) ||
+            item.start < 0 || item.end < item.start || item.line < 1 || item.column < 1)) {
+        throw new Error('新目标返回了无效的验证报告。');
+      }
       const listed = await readTheorems((op, fields) => requestClient(client, op, fields), created.database_id);
       const target = listed.data.theorems.find((theorem) => theorem.label === created.target_label);
       if (!target) throw new Error('新目标未出现在核心定理列表中，当前工作已保留。');
@@ -615,7 +626,7 @@ $('new-goal-form').addEventListener('submit', (event) => {
       commitTarget(target, prepared);
       committed = true;
       $('database-info').textContent = `${created.entry} · 继承上下文的新目标`;
-      renderReport(report);
+      renderReport({ data: report, outcome: report.outcome, diagnostics: report.diagnostics });
       setMode('construct');
       await release(client, previousSession, previousDatabase);
       notice(`已创建 ${created.target_label}，继承活动假设及 $d 约束。目标当前未完成。`, true);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 · 2026-11-04
+
+- Add optional `include_report` to `create_goal`, returning its actual verification report without changing the legacy response or public MoonBit signature.
+- Use that report in the browser instead of verifying the new database a second time; reject malformed reports before replacing the current work and retain restore-time verification.
+- Index theorem declaration positions for empty-query pagination, reading current status from each declaration. Nonempty queries and the legacy proof list retain their behavior.
+- Add a bounded `interaction` benchmark with explicit report strategies, phase timings, request sizes and failure evidence. Publish all measured samples and the retained resource regression in `benchmarks/results/v0.8.0.json`.
+
 ## 0.7.1 · 2026-11-04
 
 - Report a precise span for proof errors: the offending proof token in normal proofs, the offending label-table entry in compressed proofs, and the opening parenthesis of an unclosed label table.

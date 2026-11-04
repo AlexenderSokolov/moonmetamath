@@ -19,7 +19,7 @@ moon run . --target wasm-gc
 
 ```sh
 node scripts/downstream.mjs
-node scripts/downstream.mjs --registry --version 0.7.1
+node scripts/downstream.mjs --registry --version 0.8.0
 ```
 
 第一条使用显式 workspace 关联本地开发源码；第二条仅从注册表安装精确版本。

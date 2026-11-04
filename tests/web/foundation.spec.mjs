@@ -33,11 +33,12 @@ test.beforeEach(async ({ page }) => {
   // Keep the actual browser Worker and core. Faults alter one request sent to
   // the real core; delays retain a real response so late delivery is testable.
   await page.addInitScript(() => {
-    window.__wireTest = { fail: null, delay: null, held: [], operations: [] };
+    window.__wireTest = { fail: null, delay: null, held: [], operations: [], goalOptions: [], badGoalReport: false };
     const NativeWorker = window.Worker;
     window.Worker = class extends NativeWorker {
       postMessage(request, ...rest) {
         window.__wireTest.operations.push(request.operation);
+        if (request.operation === 'create_goal') window.__wireTest.goalOptions.push(request.include_report);
         if (window.__wireTest.fail === request.operation) {
           window.__wireTest.fail = null;
           request = { ...request, ...(request.operation === 'start' ? { target_label: 'missing-target' } : { database_id: 'missing-database' }) };
@@ -47,6 +48,13 @@ test.beforeEach(async ({ page }) => {
       addEventListener(type, listener, ...rest) {
         if (type !== 'message') return super.addEventListener(type, listener, ...rest);
         super.addEventListener(type, (event) => {
+          if (window.__wireTest.badGoalReport && event.data.operation === 'create_goal' && event.data.status === 'ok') {
+            const report = window.__wireTest.badGoalReport === 'diagnostic'
+              ? { ...event.data.data.report, diagnostics: [null] } : null;
+            window.__wireTest.badGoalReport = false;
+            listener({ data: { ...event.data, data: { ...event.data.data, report } } });
+            return;
+          }
           if (window.__wireTest.delay === event.data.operation) {
             window.__wireTest.delay = null;
             window.__wireTest.held.push(() => listener(event));
@@ -124,6 +132,46 @@ test('lifecycle: new-goal candidates release failed databases and successful old
   }
   await apply(page, 'wph');
   expect(await page.evaluate(() => window.__wireTest.operations.filter((op) => op === 'unload_database').length)).toBeGreaterThanOrEqual(36);
+});
+
+test('goal report: creation uses its returned report without another verify', async ({ page }) => {
+  await exercise(page);
+  const start = await page.evaluate(() => window.__wireTest.operations.length);
+  await page.locator('.new-goal-details > summary').click();
+  await page.locator('#new-goal-label').fill('reported-goal');
+  await page.locator('#create-goal').click();
+  await ready(page);
+  await expect(page.locator('#target-label')).toHaveText('reported-goal');
+  await expect(page.locator('#report .report-heading')).toHaveText('未完成 · 检查未完整通过');
+  await expect(page.locator('#report .report-counts b')).toHaveText(['0', '0', '1', '0']);
+  const operations = await page.evaluate(offset => window.__wireTest.operations.slice(offset), start);
+  expect(operations.filter(op => op === 'create_goal')).toHaveLength(1);
+  expect(operations.filter(op => op === 'verify')).toHaveLength(0);
+  expect(await page.evaluate(() => window.__wireTest.goalOptions.at(-1))).toBe(true);
+});
+
+test('goal report: malformed reports release new databases and preserve current work', async ({ page }) => {
+  await exercise(page);
+  await apply(page, 'wph');
+  await page.locator('.new-goal-details > summary').click();
+  const start = await page.evaluate(() => window.__wireTest.operations.length);
+  for (let index = 0; index < 18; index++) {
+    await page.evaluate(mode => { window.__wireTest.badGoalReport = mode; }, index % 2 ? 'diagnostic' : 'missing');
+    await page.locator('#new-goal-label').fill(`bad-report-${index}`);
+    await page.locator('#create-goal').click();
+    await ready(page);
+    await expect(page.locator('#notice')).toContainText('验证报告');
+    await expect(page.locator('#target-label')).toHaveText('first-steps');
+    await expect(page.locator('#step-count')).toHaveText('1 步已确认');
+    await expect(page.locator('#stack')).toContainText('wff ph');
+  }
+  const operations = await page.evaluate(offset => window.__wireTest.operations.slice(offset), start);
+  expect(operations.filter(op => op === 'unload_database')).toHaveLength(18);
+  expect(operations.filter(op => op === 'verify')).toHaveLength(0);
+  await page.locator('#new-goal-label').fill('report-recovered');
+  await page.locator('#create-goal').click();
+  await ready(page);
+  await expect(page.locator('#target-label')).toHaveText('report-recovered');
 });
 
 test('notebook: save, restore and bad restore preserve replayable work; export: downloaded completed proof', async ({ page }) => {

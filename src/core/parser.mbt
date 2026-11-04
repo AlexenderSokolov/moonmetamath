@@ -544,12 +544,28 @@ pub fn parse_sources_with_limits(
   }
   match parse_file(state, entry, 0, entry_token) {
     Err(error) => Err(error)
-    Ok(_) =>
+    Ok(_) => {
+      let mut theorem_count = 0
+      for decl in env.statements {
+        if decl.kind == "$p" {
+          theorem_count = theorem_count + 1
+        }
+      }
+      let theorem_indices = Array::make(theorem_count, 0)
+      let mut theorem_slot = 0
+      for index, decl in env.statements {
+        if decl.kind == "$p" {
+          theorem_indices[theorem_slot] = index
+          theorem_slot = theorem_slot + 1
+        }
+      }
       Ok({
         statements: env.statements,
+        theorem_indices,
         labels: env.labels,
         entry,
         sources: normalized,
       })
+    }
   }
 }

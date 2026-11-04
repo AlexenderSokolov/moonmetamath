@@ -50,9 +50,11 @@ run_check.sh/.ps1、run_foundation.sh/.ps1 沿用上述脚本。验收覆盖核�
 
 ## 历史与当前工作
 
+0.8.0 增加 interaction 测量、create_goal 可选真实报告，以及空查询定理索引。核心双后端各 151 项、宿主 117 项、外部样例 79 项、含完整 set.mm 的浏览器 24 项已通过本地验收；实际大库导出经官方 C 验证有效。三次样本中位数显示 set 新目标链由 19.30 秒降至 10.98 秒，T7 独立全页查询由 1.53 秒降至 0.187 秒；hol 查询无确定收益。最终 512 MiB 验证耗时增加 12.60%，低于既定判断线。完整取舍与逐样本数据见 [性能记录](docs/PERFORMANCE.md)，发布状态记录在 [PROGRESS](PROGRESS.md)。
+
 证明诊断已采用错误时局部重扫。2026-11-04，Codex 审查接受 R0—R4 的核心实现与资源结果：在原 512 MiB old-space 配置下，新旧引擎均完成 48,097 条证明，候选未触及资源停止线。首轮常驻偏移数组造成的 OOM 及原始记录保留。
 
-0.7.1 已发布并完成线上验收，发布源码为 `7ac4de0`，CI `41778108583`。核心双后端各 145 项、宿主 101 项、外部样例 79 项及公网浏览器 21 项通过；注册表消费者和实际下载包均已验证。审查与发布入口分别为源码工作区的 `artifacts/proof-diagnostics-review/20261104/README.md`、`artifacts/publication-v071/publication.json`。后续计划位于 `docs/superpowers/plans/2026-11-04-post-v071-development.md`，T5/T6/T7 尚未启动。
+0.7.1 已发布并完成线上验收，发布源码为 `7ac4de0`，CI `41778108583`。当时核心双后端各 145 项、宿主 101 项、外部样例 79 项及公网浏览器 21 项通过；注册表消费者和实际下载包均已验证。审查与发布入口分别为源码工作区的 `artifacts/proof-diagnostics-review/20261104/README.md`、`artifacts/publication-v071/publication.json`。
 
 版本发布与历史验收见 [PROGRESS](PROGRESS.md)、[CHANGELOG](CHANGELOG.md)。0.4 性能和 0.5 大库工作台记录分别在 [性能报告](docs/PERFORMANCE.md) 和 [大库记录](docs/LARGE_WORKBENCH.md)，保留当时条件及失败。
 

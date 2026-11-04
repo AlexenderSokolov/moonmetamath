@@ -1,5 +1,13 @@
 # MoonMetamath 当前进度
 
+## 2026-11-04：0.8.0 交互测量、报告复用与定理索引
+
+T5 新增 interaction 模式并保留旧模式口径。T6 通过 include_report 返回创建过程中的实际验证报告，网页省去重复 verify；T7 以声明位置索引处理空查询，状态仍动态读取。受测 Windows 引擎为 `619affad…`，0.8.0 的版本整理保持运行时字节不变。发布与线上验收记录使用 `artifacts/publication-v08/`。
+
+基线、T6、初始组合和最终组合各运行三库 ×3 个新进程，原样保留全部样本。T6 三库达到 20% 目标；最终 T7 对 nf/set 全页收集分别改善 36.76%/87.79%，hol 增加 0.203 ms、范围重叠，不称为小库加速。首次组合的 512 MiB 总耗时增加 45.13%，因此改为精确分配索引后用新候选复验；最终增加 12.60%、峰值 RSS 增加 4264 KiB，均在原门槛内，两侧都验证 48097 条证明。未确认两轮时间差异的因果机制。
+
+最终核心 JS/wasm-gc 各 151、宿主 117、fixtures 79、浏览器 24 项通过；完整大库上传、新目标、构造、保存、全新 Worker 恢复、导出及官方 C 验证通过。JSONL 新选项、既有 24 请求 smoke、示例和双后端消费者也通过。入口为 `artifacts/proof-diagnostics-large-library/20261104-t5-t7/HANDOFF.md`、`comparison-preallocated.json` 与 [性能记录](docs/PERFORMANCE.md)。
+
 ## 2026-11-04：0.7.1 证明诊断发布与线上验收完成
 
 发布源码/tag 为 `7ac4de0605a4bd8537d806992c9c5764e7245477`，CI `41778108583` 的 Windows、Linux 与 Pages 全部成功。Mooncakes 0.7.1 为 success/has_package；GitHub Release 运行包已实际下载、核对 SHA256，并在无编译器环境通过 CLI 精确诊断、分页、示例和 24 请求 stdio 链。

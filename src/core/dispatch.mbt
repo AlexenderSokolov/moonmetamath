@@ -192,6 +192,30 @@ fn report_json(report : MMReport) -> Json {
 }
 
 ///|
+fn goal_report_json(report : MMReport) -> Json {
+  match report_json(report) {
+    Object(fields) => {
+      fields["outcome"] = jstring(report.outcome)
+      fields["diagnostics"] = Json::array(
+        report.diagnostics.map(diagnostic_json),
+      )
+      Json::object(fields)
+    }
+    _ => abort("report_json must return an object")
+  }
+}
+
+///|
+fn theorem_summary_json(decl : MMDecl) -> Json {
+  jobject([
+    ("label", jstring(decl.label)),
+    ("decl_id", jnumber(decl.order)),
+    ("status", jstring(decl.status)),
+    ("goal", jstrings(decl.expression)),
+  ])
+}
+
+///|
 fn event_json(event : MMStepEvent) -> Json {
   jobject([
     ("label", jstring(event.label)),
@@ -294,7 +318,9 @@ fn dispatch_request(
     "rules" =>
       ["database_id", "target_label", "query", "typecode", "offset", "limit"]
     "create_goal" =>
-      ["database_id", "context_label", "new_label", "goal", "limits"]
+      [
+        "database_id", "context_label", "new_label", "goal", "limits", "include_report",
+      ]
     "apply_label" | "preview" => ["session_id", "label"]
     "rewind" => ["session_id", "successful_step_count"]
     "export" => ["session_id", "new_label"]
@@ -457,6 +483,19 @@ fn dispatch_request(
       return Ok((rules_json(page), Json::null(), []))
     }
     if op == "create_goal" {
+      let include_report = match json_field(req, "include_report") {
+        None => false
+        Some(value) =>
+          if value == jbool(true) {
+            true
+          } else if value == jbool(false) {
+            false
+          } else {
+            return Err(
+              wire_error("InputError", "include_report must be a boolean"),
+            )
+          }
+      }
       if wire_databases.length() >= 16 {
         return Err(
           wire_error(
@@ -489,47 +528,43 @@ fn dispatch_request(
             wire_error("InputError", "goal must be an array of strings"),
           )
       }
-      let created = match create_goal(db, context, label, goal, limits) {
+      let (created, report) = match
+        create_goal_with_report(db, context, label, goal, limits) {
         Ok(c) => c
         Err(e) => return Err(e)
       }
       let id = next_wire_id("db-")
       wire_databases[id] = created.database
-      return Ok(
+      let fields = [
+        ("database_id", jstring(id)),
+        ("target_label", jstring(created.target_label)),
+        ("entry", jstring(created.entry)),
         (
-          jobject([
-            ("database_id", jstring(id)),
-            ("target_label", jstring(created.target_label)),
-            ("entry", jstring(created.entry)),
-            (
-              "sources",
-              Json::array(
-                created.sources.map(p => {
-                  jobject([("source_id", jstring(p.0)), ("text", jstring(p.1))])
-                }),
-              ),
-            ),
-            ("goal", jstrings(created.goal)),
-            (
-              "active_hypotheses",
-              Json::array(
-                created.active_hypotheses.map(p => {
-                  jobject([
-                    ("label", jstring(p.0)),
-                    ("expression", jstrings(p.1)),
-                  ])
-                }),
-              ),
-            ),
-            (
-              "disjoint",
-              Json::array(created.disjoint.map(p => jstrings([p.0, p.1]))),
-            ),
-          ]),
-          Json::null(),
-          [],
+          "sources",
+          Json::array(
+            created.sources.map(p => {
+              jobject([("source_id", jstring(p.0)), ("text", jstring(p.1))])
+            }),
+          ),
         ),
-      )
+        ("goal", jstrings(created.goal)),
+        (
+          "active_hypotheses",
+          Json::array(
+            created.active_hypotheses.map(p => {
+              jobject([("label", jstring(p.0)), ("expression", jstrings(p.1))])
+            }),
+          ),
+        ),
+        (
+          "disjoint",
+          Json::array(created.disjoint.map(p => jstrings([p.0, p.1]))),
+        ),
+      ]
+      if include_report {
+        fields.push(("report", goal_report_json(report)))
+      }
+      return Ok((jobject(fields), Json::null(), []))
     }
     if op == "verify" {
       let report = verify_database(db, limits)
@@ -567,26 +602,33 @@ fn dispatch_request(
       }
       let theorems : Array[Json] = []
       let mut total = 0
-      for decl in db.statements {
-        if decl.kind != "$p" {
-          continue
+      if query.is_empty() {
+        total = db.theorem_indices.length()
+        if offset < total {
+          let count = if limit < total - offset {
+            limit
+          } else {
+            total - offset
+          }
+          for index = 0; index < count; index = index + 1 {
+            let decl = db.statements[db.theorem_indices[offset + index]]
+            theorems.push(theorem_summary_json(decl))
+          }
         }
-        if !query.is_empty() &&
-          !decl.label.contains(query) &&
-          !decl.expression.join(" ").contains(query) {
-          continue
+      } else {
+        for decl in db.statements {
+          if decl.kind != "$p" ||
+            (
+              !decl.label.contains(query) &&
+              !decl.expression.join(" ").contains(query)
+            ) {
+            continue
+          }
+          if total >= offset && theorems.length() < limit {
+            theorems.push(theorem_summary_json(decl))
+          }
+          total = total + 1
         }
-        if total >= offset && theorems.length() < limit {
-          theorems.push(
-            jobject([
-              ("label", jstring(decl.label)),
-              ("decl_id", jnumber(decl.order)),
-              ("status", jstring(decl.status)),
-              ("goal", jstrings(decl.expression)),
-            ]),
-          )
-        }
-        total = total + 1
       }
       return Ok(
         (

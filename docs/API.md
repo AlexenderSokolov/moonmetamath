@@ -55,7 +55,7 @@ JavaScript 构建产物额外导出 `create_dispatcher()`，每次返回拥有�
 | `list` | `database_id`, 可选 `limits` | `theorems`: label、decl_id、status、goal、proof；不会隐式验证 |
 | `theorems` | `database_id`，可选 `query`, `offset`, `limit` | `theorems`: label、decl_id、status、goal；以及 total、offset，不含 proof |
 | `rules` | `database_id`, `target_label`，可选 `query`, `typecode`, `offset`, `limit` | `rules`, `total`, `offset`；按可信目标上下文查找可用规则，不返回 proof |
-| `create_goal` | `database_id`, `context_label`, `new_label`, `goal: String[]`，可选 `limits` | 新 `database_id`, `target_label`, `entry`, `sources`, `goal`, `active_hypotheses`, `disjoint`；创建继承上下文的独立未完成目标，不创建会话 |
+| `create_goal` | `database_id`, `context_label`, `new_label`, `goal: String[]`，可选 `limits`、`include_report: Bool` | 新 `database_id`, `target_label`, `entry`, `sources`, `goal`, `active_hypotheses`, `disjoint`；`include_report: true` 时增加 `report`；创建继承上下文的独立未完成目标，不创建会话 |
 | `start` | `database_id`, `target_label`, 可选 `limits` | `session_id`, `view`；从空栈开始重做现有 `$p` |
 | `apply_label` | `session_id`, `label` | `event`, `view`；所有检查通过后原子提交 |
 | `preview` | `session_id`, `label` | `event`, `view`；返回执行该步后的假想视图，不修改原会话 |
@@ -91,6 +91,10 @@ JavaScript 构建产物额外导出 `create_dispatcher()`，每次返回拥有�
 `preview` 在私有会话副本上调用同一执行器。成功返回的 `view` 包含预计的新栈和成功步数；原会话的栈、日志、完成状态与额度都不变，错误同样不改变原会话。宿主可随后 `inspect` 比较当前状态，或显式 `apply_label` 真正提交。预览只检查这一步能否合法执行，不评估其对目标的帮助。
 
 `create_goal` 的 `context_label` 必须是可开始构造的已有 `$p`。核心保留其原声明前缀、作用域、全部活动假设和 `$d`，以 `new_label $p ... $= ? $.` 替换原目标并关闭作用域。它排除原目标及全部后续声明，不插入新公理。新标签只能包含 ASCII 字母、数字、点、下划线或连字符，并不得与原数据库任何标签或数学符号冲突。目标不可为空，只能使用此前声明的常量和当前活动变量；解析器继续检查表达式/typecode 结构。
+
+`include_report` 省略或为 false 时返回字段保持不变。为 true 时，`data.report` 返回本次创建过程中实际执行的验证报告，包含 `outcome`、`complete`、全部计数和 `diagnostics`；调用者可直接使用，无需为取得报告再验证一次。创建成功的外层 `outcome` 仍为 null、`diagnostics` 仍为空；报告为 incomplete、`complete: false`，表示新目标尚未证明。该选项只接受布尔值，其他类型返回 InputError。保存与恢复仍须重新验证。
+
+`include_report` 自 0.8.0 起提供；0.7.1 及更早版本不支持该字段。
 
 生成的独立数据库会重新解析并验证，只有前缀有效、恰有一个未完成目标时才登记新句柄。响应不含 `session_id`，须对返回的新 `database_id` 和 `target_label` 调用 `start`。`goal`、`active_hypotheses: {label, expression}[]` 与 `disjoint` 是新上下文的元数据；`entry` 和 `sources: {source_id, text}[]` 可供保存、下载和重新加载。
 
