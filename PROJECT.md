@@ -52,7 +52,7 @@ run_check.sh/.ps1、run_foundation.sh/.ps1 沿用上述脚本。验收覆盖核�
 
 证明诊断已采用错误时局部重扫。2026-11-04，Codex 审查接受 R0—R4 的核心实现与资源结果：在原 512 MiB old-space 配置下，新旧引擎均完成 48,097 条证明，候选未触及资源停止线。首轮常驻偏移数组造成的 OOM 及原始记录保留。
 
-本地补充定位测试双后端各 65 项、浏览器 21 项、真实 stdio 与消费者检查已通过；审查说明位于源码工作区的 `artifacts/proof-diagnostics-review/20261104/README.md`，发布准备计划位于 `docs/superpowers/plans/2026-11-04-diagnostics-release-readiness.md`。版本字段已置为 0.7.1，属本地发布候选，未提交、未发布。T5 交互测量及 T6/T7 优化单独排期。
+0.7.1 已发布并完成线上验收，发布源码为 `7ac4de0`，CI `41778108583`。核心双后端各 145 项、宿主 101 项、外部样例 79 项及公网浏览器 21 项通过；注册表消费者和实际下载包均已验证。审查与发布入口分别为源码工作区的 `artifacts/proof-diagnostics-review/20261104/README.md`、`artifacts/publication-v071/publication.json`。后续计划位于 `docs/superpowers/plans/2026-11-04-post-v071-development.md`，T5/T6/T7 尚未启动。
 
 版本发布与历史验收见 [PROGRESS](PROGRESS.md)、[CHANGELOG](CHANGELOG.md)。0.4 性能和 0.5 大库工作台记录分别在 [性能报告](docs/PERFORMANCE.md) 和 [大库记录](docs/LARGE_WORKBENCH.md)，保留当时条件及失败。
 

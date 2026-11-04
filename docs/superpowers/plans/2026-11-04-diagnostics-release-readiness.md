@@ -1,6 +1,6 @@
 # 0.7.1 证明诊断修复：发布准备与后续安排
 
-> 2026-11-04 更新：P1 已交回，用户已授权 Codex 审查、修正、提交推送发布 0.7.1 并完成线上验收。按本文件 P2/P3 执行；T5/T6/T7 继续暂停。P1 原记录保留于 `artifacts/diagnostics-release/20261104-local-1/`，本次发布记录使用 `artifacts/publication-v071/`。
+> 2026-11-04 更新：P1、P2、P3 已完成。0.7.1 发布源码 `7ac4de0`，CI `41778108583`，线上验收结果见 `artifacts/publication-v071/publication.json`。下文保留执行约定，后续使用[0.7.1 之后的开发计划](2026-11-04-post-v071-development.md)；T5/T6/T7 继续暂停。P1 原记录保留于 `artifacts/diagnostics-release/20261104-local-1/`。
 
 **目标：** 将精确证明诊断作为 0.7.1 修复版交付，保持 schema 1、公开 MoonBit 接口和原有资源额度。
 

@@ -6,7 +6,9 @@ Claude Code / DeepSeek 实施，Codex 审查整合。首次为每个 proof token
 
 恢复候选在原预算下完成 48,097 / 48,097，峰值 RSS 726,244 KiB，基线 726,856 KiB；每侧仅一次，支持本次资源验收，不支持稳定提速结论。Codex 补齐缺源、文本不一致、截断声明、预算状态和 proof 体内注释组合测试；定位 JS/wasm-gc 各 65 项、网页 21 项通过，真实下载经官方 C 判为 valid。核心执行器未因审查而改动，运行时 SHA256 仍为 34b50385155b2f2e282fed4fd1c4bfeb238ebe2e340f57051e4d1a968ada3725。
 
-本阶段已接受诊断实现，尚未发布，版本字段已置 0.7.1（本地候选，未提交）。下一步为源码中的 docs/superpowers/plans/2026-11-04-diagnostics-release-readiness.md；T5 交互测量独立排期。原 R0—R4 启动提示词来自本对话的用户限定，保留于恢复计划第 9 节，实际执行与复核分别见 artifacts/proof-diagnostics-recovery/20261103-205834/HANDOFF.md、artifacts/proof-diagnostics-review/20261104/README.md。
+0.7.1 已完成发布和线上验收，源码 7ac4de0、CI 41778108583。最终核心双后端各 145 项、宿主 101 项、外部样例 79 项、公网浏览器 21 项通过；13 个公网资产与准确 CI 制品相同，实际 Release 下载包及 Mooncakes 消费者通过。首轮 CI 的固定空文件 HTTP 501 通过 Git 空 blob 身份恢复解决，原内容校验保留。Mooncakes 使用准确提交的独立源码快照发布，避免工作树用户改动进入包；父仓库忽略规则和沙箱临时路径导致的本地失败保留于 artifacts/publication-v071。
+
+下一步为源码中的 docs/superpowers/plans/2026-11-04-post-v071-development.md，T5/T6/T7 未启动。原 R0—R4 启动提示词来自本对话的用户限定，保留于恢复计划第 9 节，实际执行与复核分别见 artifacts/proof-diagnostics-recovery/20261103-205834/HANDOFF.md、artifacts/proof-diagnostics-review/20261104/README.md；发布汇总为 artifacts/publication-v071/publication.json。
 
 ## 2026-10-29：0.7 shell agent 接入
 

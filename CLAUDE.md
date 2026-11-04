@@ -2,14 +2,14 @@
 
 ## 本轮计划与交接（2026-11-04）
 
-用户指定由 **Claude Code 中的 DeepSeek 实施，Codex 事后审查、判断并整合**。R0—R4 和 P1 已完成；新候选在原 512 MiB 配置下验证完整 set.mm。2026-11-04 用户明确授权 Codex 核对 P1、修正剩余问题、提交推送发布 0.7.1 并完成线上验收。T5/T6/T7 继续暂停。
+用户指定由 **Claude Code 中的 DeepSeek 实施，Codex 事后审查、判断并整合**。R0—R4、P1 和本次授权的发布、线上验收均已完成。0.7.1 发布源码为 `7ac4de0`，CI `41778108583`；完整 set.mm 的原 512 MiB 资源证据保持有效。T5/T6/T7 继续暂停。
 
-- 当前计划：[0.7.1 诊断修复发布准备](docs/superpowers/plans/2026-11-04-diagnostics-release-readiness.md)。P2/P3 已获本次用户授权，Codex 完成当前候选审查后继续执行；发布证据保存在 `artifacts/publication-v071/`。
+- 当前后续计划：[0.7.1 之后的开发计划](docs/superpowers/plans/2026-11-04-post-v071-development.md)，仅规划，等待新的启动指令。[发布准备计划](docs/superpowers/plans/2026-11-04-diagnostics-release-readiness.md)已完成，发布证据保存在 `artifacts/publication-v071/`。
 - 审查记录：`artifacts/proof-diagnostics-review/20261104/README.md`；原交接：`artifacts/proof-diagnostics-recovery/20261103-205834/HANDOFF.md`。
 - [原计划](docs/superpowers/plans/2026-11-03-proof-diagnostics-large-library.md)和[恢复计划](docs/superpowers/plans/2026-11-03-proof-diagnostics-memory-recovery.md)保留为历史任务依据；不要重开 T0/R0—R4，也不要自动恢复 T5/T6/T7。
 - 本轮本地修改、测试、证据及停止边界以当前用户指令和上述计划为准。历史上的提交、推送、发布、安装与全自动扩展授权不继承到本轮。
 - `docs/项目申报书.md` 有用户已有改动，必须保留；其他工作树变化先按计划核对归属。
-- P1 本地候选交接：`artifacts/diagnostics-release/20261104-local-1/HANDOFF.md`。版本字段已置 0.7.1，未提交、未发布；整体本地验收结果与针对性复核分开记录在该 HANDOFF。
+- P1 历史交接：`artifacts/diagnostics-release/20261104-local-1/HANDOFF.md`，其中“未提交、未发布”描述当时状态；发布完成记录以 `artifacts/publication-v071/publication.json` 和 PROGRESS 为准。
 
 下文保留历史执行背景和仍有效的技术约束。历史角色、阶段及“下一任务”不得覆盖本轮交接方式。
 
