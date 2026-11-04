@@ -38,7 +38,7 @@ async function tree(source) {
   if (result.truncated) throw new Error(`Truncated source tree: ${source.repo}`);
   return result.tree.filter(item => item.type === 'blob');
 }
-async function acquire(source, sourcePath, destination) {
+export async function acquire(source, sourcePath, destination, blobSha) {
   const url = `https://raw.githubusercontent.com/${source.repo}/${source.commit}/${sourcePath.split('/').map(encodeURIComponent).join('/')}`;
   const dest = resolve(root, destination);
   let data;
@@ -47,7 +47,13 @@ async function acquire(source, sourcePath, destination) {
   if (data && previous && hash(data) !== previous.sha256) throw new Error(`Cached pinned file was modified: ${destination}`);
   // Files without a local lock are fetched again; arbitrary pre-existing bytes never become trusted fixtures.
   if (data && !previous) data = undefined;
-  if (!data) { data = await get(url); await mkdir(dirname(dest), { recursive: true }); await writeFile(dest, data); }
+  if (!data) {
+    // The pinned tree identifies empty bytes uniquely; raw GitHub may reject
+    // a zero-byte response. All other blobs still require the actual download.
+    data = blobSha === 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' ? Buffer.alloc(0) : await get(url);
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, data);
+  }
   return { path: posix(relative(root, dest)), source: { ...source, path: sourcePath, url }, bytes: data.length, sha256: hash(data), data };
 }
 async function main() {
@@ -75,7 +81,7 @@ async function main() {
   await add(sources.set, 'LICENSE', 'tests/fixtures/upstream/set-mm/LICENSE');
   const edgeTree = await tree(sources.edge);
   for (const item of edgeTree.filter(x => /^(verify-tests|unknown-tests)\//.test(x.path))) {
-    const data = await acquire(sources.edge, item.path, `tests/fixtures/upstream/mm-verifier-tests/${item.path}`);
+    const data = await acquire(sources.edge, item.path, `tests/fixtures/upstream/mm-verifier-tests/${item.path}`, item.sha);
     const blobHash = createHash('sha1').update(`blob ${data.data.length}\0`).update(data.data).digest('hex');
     if (blobHash !== item.sha) throw new Error(`Pinned Git blob mismatch: ${item.path}`);
     const { data: content, ...record } = data;
@@ -135,4 +141,6 @@ async function main() {
   if (build.error || build.status !== 0) throw new Error(`Independent C build failed; see ${posix(relative(root, buildOut))}`);
   console.log(`Built independent C checker: ${posix(relative(root, executable))}`);
 }
-main().catch(error => { console.error(error.stack); process.exitCode = 1; });
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => { console.error(error.stack); process.exitCode = 1; });
+}
