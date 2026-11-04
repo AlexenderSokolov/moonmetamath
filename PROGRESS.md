@@ -1,8 +1,12 @@
 # MoonMetamath 当前进度
 
-## 2026-11-04：0.8.0 交互测量、报告复用与定理索引
+## 2026-11-04：0.8.0 发布与线上验收完成
 
-T5 新增 interaction 模式并保留旧模式口径。T6 通过 include_report 返回创建过程中的实际验证报告，网页省去重复 verify；T7 以声明位置索引处理空查询，状态仍动态读取。受测 Windows 引擎为 `619affad…`，0.8.0 的版本整理保持运行时字节不变。发布与线上验收记录使用 `artifacts/publication-v08/`。
+正式源码/tag 为 `5ac466d1a9a95c83b8de55428e7011820b159d8f`、`v0.8.0`。CI `41821337175` 的 Windows、Linux、Pages 全部成功；Mooncakes 0.8.0 为 success/has_package。注册表消费者在 JS/wasm-gc 各执行 16 个操作并实际取得 include_report，下游各完成 80 次会话复用及独立导出验证。
+
+公网浏览器 24 项通过，无跳过或重试，包含完整 set.mm 创建、构造、保存、全新 Worker 恢复和导出；实际导出库的 48097 个 `$p` 由官方 C 验证有效。13 个公网资产与准确 CI 的 Linux Pages 制品逐字节一致。Release ZIP 已重新下载并核对 SHA256，CLI、新报告 dispatcher/stdio 及既有 24 请求链通过；下载包的 512 MiB Worker 又完成 31 请求全库流程，48097 条证明全部 valid。完整入口为 `artifacts/publication-v08/publication.json` 与 README。
+
+T5 新增 interaction 模式并保留旧模式口径。T6 通过 include_report 返回创建过程中的实际验证报告，网页省去重复 verify；T7 以声明位置索引处理空查询，状态仍动态读取。受测 Windows 引擎为 `619affad…`，版本整理保持运行时字节不变。40 个逐样本摘要已随 `benchmarks/results/v0.8.0.json` 公开。
 
 基线、T6、初始组合和最终组合各运行三库 ×3 个新进程，原样保留全部样本。T6 三库达到 20% 目标；最终 T7 对 nf/set 全页收集分别改善 36.76%/87.79%，hol 增加 0.203 ms、范围重叠，不称为小库加速。首次组合的 512 MiB 总耗时增加 45.13%，因此改为精确分配索引后用新候选复验；最终增加 12.60%、峰值 RSS 增加 4264 KiB，均在原门槛内，两侧都验证 48097 条证明。未确认两轮时间差异的因果机制。
 

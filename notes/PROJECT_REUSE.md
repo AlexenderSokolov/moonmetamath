@@ -6,7 +6,7 @@
 
 最终引擎 619affad…，核心双后端各 151、宿主 117、fixtures 79、含完整 set.mm 的浏览器 24 项及大库导出官方 C 验证通过。set 新目标调用链三次中位数 19.30→10.98 秒，T7 独立全页收集 1.53→0.187 秒；hol 查询未达效果目标。初始组合的 512 MiB 总耗时 +45.13% 保留；精确分配候选的新一对为 +12.60%、RSS +4264 KiB，均在原门槛内，但两轮差异未建立因果解释。
 
-代码由 codex/large-library-interaction 整合为 0.8.0。开发验收入口为 artifacts/proof-diagnostics-large-library/20261104-t5-t7/HANDOFF.md 与 result.json，完整比较在 docs/PERFORMANCE.md，40 个逐样本摘要随 benchmarks/results/v0.8.0.json 分发。用户追加授权覆盖三项连续执行及计划中的2048 MiB interaction，随后明确授权提交、推送、发布和线上验收；verify 的512 MiB门槛保持。发布结果使用 artifacts/publication-v08/publication.json。
+0.8.0 已完成发布，源码5ac466d、CI41821337175。双平台、Mooncakes新选项消费者、实际Release下载、公网24项及13个资产字节比对通过；下载包在512 MiB Worker下用31请求完成48097条证明，公网大库导出独立C valid。开发验收入口为 artifacts/proof-diagnostics-large-library/20261104-t5-t7/HANDOFF.md 与 result.json，完整比较在 docs/PERFORMANCE.md，40个逐样本摘要随 benchmarks/results/v0.8.0.json 分发。用户授权覆盖三项连续执行及计划中的2048 MiB interaction，随后明确授权提交、推送、发布和线上验收；verify 的512 MiB门槛保持。发布结果为 artifacts/publication-v08/publication.json。
 
 ## 2026-11-04：证明错误按需定位与资源恢复
 

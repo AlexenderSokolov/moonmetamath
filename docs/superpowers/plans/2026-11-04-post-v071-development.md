@@ -1,6 +1,6 @@
 # 0.7.1 之后的开发计划
 
-> 状态更新：T5/T6/T7 已按用户后续授权连续完成本地实现与验收。最终候选为精确分配索引版本 `619affad…`，记录在 `artifacts/proof-diagnostics-large-library/20261104-t5-t7/HANDOFF.md`。T6 三库达到效果目标，T7 在 nf/set 达到目标、hol 未达到；Codex 接受其中大库收益与本次 512 MiB 门槛结果。首次组合的时间回退仍保留。下文保留执行约定，不作为重新运行指令；其余候选未启动。
+> 状态更新：T5/T6/T7 已完成实现，并按后续授权随 0.8.0 发布和完成线上验收；源码 `5ac466d`，CI `41821337175`。开发记录为 `artifacts/proof-diagnostics-large-library/20261104-t5-t7/HANDOFF.md`，发布记录为 `artifacts/publication-v08/publication.json`。T6 三库达到效果目标，T7 在 nf/set 达到目标、hol 未达到；既定资源门槛通过，原始时间回退保留。下文为已完成任务的执行约定，不重新运行；其余候选未启动。
 
 ## 当前判断
 
