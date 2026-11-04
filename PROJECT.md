@@ -50,6 +50,10 @@ run_check.sh/.ps1、run_foundation.sh/.ps1 沿用上述脚本。验收覆盖核�
 
 ## 历史与当前工作
 
+证明诊断已采用错误时局部重扫。2026-11-04，Codex 审查接受 R0—R4 的核心实现与资源结果：在原 512 MiB old-space 配置下，新旧引擎均完成 48,097 条证明，候选未触及资源停止线。首轮常驻偏移数组造成的 OOM 及原始记录保留。
+
+本地补充定位测试双后端各 65 项、浏览器 21 项、真实 stdio 与消费者检查已通过；审查说明位于源码工作区的 `artifacts/proof-diagnostics-review/20261104/README.md`，发布准备计划位于 `docs/superpowers/plans/2026-11-04-diagnostics-release-readiness.md`。版本字段已置为 0.7.1，属本地发布候选，未提交、未发布。T5 交互测量及 T6/T7 优化单独排期。
+
 版本发布与历史验收见 [PROGRESS](PROGRESS.md)、[CHANGELOG](CHANGELOG.md)。0.4 性能和 0.5 大库工作台记录分别在 [性能报告](docs/PERFORMANCE.md) 和 [大库记录](docs/LARGE_WORKBENCH.md)，保留当时条件及失败。
 
 原设计、实施计划和启动提示词作为历史材料保留；当前开发以本说明、API 和实际代码为准。2026-10-29 重构范围来自用户对代码质量审查的批准，记录位于 artifacts/refactor-20261029。本地修改与正式发布分别记录。

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1 · 2026-11-04
+
+- Report a precise span for proof errors: the offending proof token in normal proofs, the offending label-table entry in compressed proofs, and the opening parenthesis of an unclosed label table.
+- Report a single-character span for illegal characters, integer overflow, character budget, `?`, execution failure and an interrupted integer prefix, and the first character of a prefix still open at the end of the proof.
+- Report positions reached through `include` against the sub-source id and its local byte offset, line and column, without remapping them into the including file.
+- Keep the whole `$p` declaration span for final-stack errors (`EmptyFinalStack`, `ExtraFinalStack`, `GoalMismatch`) and for declaration-level interactive errors.
+- Locate errors by rescanning the current declaration only when a failure occurs; no per-token offset array is retained on the successful path. The rescan reuses the already loaded source and does not reapply load limits, consume the execution operation budget or consume the event retention quota; replay remains bounded by the existing retention quota.
+- Keep schema 1, the public MoonBit interface, `code`, `message`, `outcome`, budgets and error priority unchanged.
+
 ## 0.7.0 · 2026-10-29
 
 - Add paginated theorem/rule CLI commands and persistent JSONL stdio requests.

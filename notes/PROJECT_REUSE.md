@@ -1,5 +1,13 @@
 # MoonMetamath 实现与复用卡片
 
+## 2026-11-04：证明错误按需定位与资源恢复
+
+Claude Code / DeepSeek 实施，Codex 审查整合。首次为每个 proof token 保留偏移数组，导致锁定 set.mm 在 512 MiB old-space 下加载 OOM；失败候选保留于 artifacts/proof-diagnostics-large-library/20261103-145935。恢复方案使用 src/core/lexer.mbt 的私有有界游标和 proof_location.mbt：错误时从声明起点扫描到指定 proof 索引，同时得到行列；成功路径不保留位置数组。诊断重扫复用已加载源，独立于会话词法额度，不消耗执行或事件保留预算。
+
+恢复候选在原预算下完成 48,097 / 48,097，峰值 RSS 726,244 KiB，基线 726,856 KiB；每侧仅一次，支持本次资源验收，不支持稳定提速结论。Codex 补齐缺源、文本不一致、截断声明、预算状态和 proof 体内注释组合测试；定位 JS/wasm-gc 各 65 项、网页 21 项通过，真实下载经官方 C 判为 valid。核心执行器未因审查而改动，运行时 SHA256 仍为 34b50385155b2f2e282fed4fd1c4bfeb238ebe2e340f57051e4d1a968ada3725。
+
+本阶段已接受诊断实现，尚未发布，版本字段已置 0.7.1（本地候选，未提交）。下一步为源码中的 docs/superpowers/plans/2026-11-04-diagnostics-release-readiness.md；T5 交互测量独立排期。原 R0—R4 启动提示词来自本对话的用户限定，保留于恢复计划第 9 节，实际执行与复核分别见 artifacts/proof-diagnostics-recovery/20261103-205834/HANDOFF.md、artifacts/proof-diagnostics-review/20261104/README.md。
+
 ## 2026-10-29：0.7 shell agent 接入
 
 用户继续要求“完成全流程修改”，沿用已授权发布链。bin/stdio.mjs 按行处理 stdin、等待请求与 stdout 完成再读下一行，bin/stdio-worker.mjs 复用独立 dispatcher；每请求截止、单行传输上限和 Worker 堆额度分别说明。bin/moonmetamath.mjs 提供分页查询和 session_context，动作索引/成功输入前缀与当前证明步数区分。examples/agent-client.mjs 给出结果分支、失败后继续及 finally 释放；scripts/agent-smoke.mjs 对源码或解压包执行相同真实 stdin/stdout 链。

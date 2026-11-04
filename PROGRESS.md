@@ -1,5 +1,13 @@
 # MoonMetamath 当前进度
 
+## 2026-11-04：0.7.1 证明诊断本地候选准备
+
+证明错误定位已改为出错时在失败声明内局部重扫。本轮只做本地发布候选准备：版本字段置为 0.7.1，补写 CHANGELOG 与状态说明，并运行一次本地验收。**尚未提交、尚未发布**；本轮不涉及交互模式测量、完整 set.mm 基准或大库工作台，T5/T6/T7 仍单独排期。
+
+资源约束沿用上一轮：512 MiB old-space、100,000,000 operations、300,000 ms。上一轮在该配置下新旧引擎各完成 48,097 条 set.mm 证明，属单次对比观察，不构成提速结论。
+
+实际命令、退出码、测试计数、候选身份与未决问题记录在 `artifacts/diagnostics-release/` 下对应 run-id 的 HANDOFF。此前 R0—R4 与审查证据保留在原目录，未改写。
+
 ## 2026-10-29：0.7.0 shell 接入发布与线上验收完成
 
 发行源码 ecffebc9b778716ae532772c79016194df9f1e7d；CI 40803787575 的 Windows、Ubuntu、Pages 全部成功。Mooncakes 0.7.0 manifest 为 success/has_package，实际注册表消费者两后端 16 操作及独立下游通过。[Release v0.7.0](https://github.com/AlexenderSokolov/moonmetamath/releases/tag/v0.7.0) 已公开。

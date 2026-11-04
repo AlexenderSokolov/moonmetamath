@@ -87,6 +87,86 @@ test "ASCII prevalidation keeps diagnostic priority and positions" {
 }
 
 ///|
+/// The diagnostic cursor shares the loaded text but never reads past the
+/// declaration's end: after the last token inside the span it reports the end
+/// of input even though the file continues.
+test "diagnostic scanner stops at the declaration end" {
+  let text = "a b c\nd e f"
+  let scanner = match scanner_for_diagnostic("diag.mm", text, 6, 9, 2, 1) {
+    Some(value) => value
+    None => fail("bounded scanner rejected a valid span")
+  }
+  assert_eq(scanner.end_offset, 9)
+  // Only a local stop is installed; the caller's budgets are not inherited.
+  let expected : Limits = { ..default_limits(), max_tokens: 3, }
+  assert_eq(scanner.limits, expected)
+  let tokens : Array[MMToken] = []
+  while true {
+    match scan_next(scanner) {
+      Ok(Some(token)) => tokens.push(token)
+      Ok(None) => break
+      Err(error) => fail(error.code + ": " + error.message)
+    }
+  }
+  assert_eq(tokens.map(t => (t.text, t.start, t.end, t.line, t.column)), [
+    ("d", 6, 7, 2, 1),
+    ("e", 8, 9, 2, 3),
+  ])
+  assert_eq(scanner.token_count, 2)
+  assert_eq(scanner.offset, 9)
+}
+
+///|
+/// The cursor keeps the exact end it was given, so a rescan never materializes
+/// tokens for the rest of the file.
+test "diagnostic scanner keeps its exact bound" {
+  let text = "a b c\nd e f"
+  let full = match scanner_for_diagnostic("diag.mm", text, 0, 11, 1, 1) {
+    Some(value) => value
+    None => fail("bounded scanner rejected a valid span")
+  }
+  assert_eq(full.end_offset, 11)
+  let partial = match scanner_for_diagnostic("diag.mm", text, 2, 5, 1, 3) {
+    Some(value) => value
+    None => fail("bounded scanner rejected a valid span")
+  }
+  assert_eq(partial.end_offset, 5)
+  assert_eq(partial.offset, 2)
+  assert_eq(partial.line, 1)
+  assert_eq(partial.column, 3)
+  assert_eq(partial.token_count, 0)
+}
+
+///|
+test "diagnostic scanner rejects impossible spans" {
+  let text = "abc"
+  match scanner_for_diagnostic("diag.mm", text, -1, 2, 1, 1) {
+    Some(_) => fail("negative start accepted")
+    None => ()
+  }
+  match scanner_for_diagnostic("diag.mm", text, 2, 2, 1, 1) {
+    Some(_) => fail("empty span accepted")
+    None => ()
+  }
+  match scanner_for_diagnostic("diag.mm", text, 3, 2, 1, 1) {
+    Some(_) => fail("reversed span accepted")
+    None => ()
+  }
+  match scanner_for_diagnostic("diag.mm", text, 0, 4, 1, 1) {
+    Some(_) => fail("span past the text accepted")
+    None => ()
+  }
+  match scanner_for_diagnostic("diag.mm", text, 0, 3, 0, 1) {
+    Some(_) => fail("zero line accepted")
+    None => ()
+  }
+  match scanner_for_diagnostic("diag.mm", text, 0, 3, 1, 0) {
+    Some(_) => fail("zero column accepted")
+    None => ()
+  }
+}
+
+///|
 test "ASCII scanner preserves all whitespace spans and exact token bounds" {
   let text = "a\r\nb\rc\n\td\u{000C}e"
   let tokens = lexer_ok(text)

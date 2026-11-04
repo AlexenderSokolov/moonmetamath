@@ -8,6 +8,7 @@ priv struct MMScanner {
   source : String
   text : String
   limits : Limits
+  end_offset : Int
   mut offset : Int
   mut line : Int
   mut column : Int
@@ -75,6 +76,7 @@ fn new_scanner(
     source,
     text,
     limits,
+    end_offset: text.length(),
     offset: 0,
     line: 1,
     column: 1,
@@ -93,7 +95,7 @@ fn scan_next(scanner : MMScanner) -> Result[MMToken?, MMError] {
   let mut column = scanner.column
   let mut previous_cr = scanner.previous_cr
   // Every code unit is now ASCII, so direct indexing needs no character buffer.
-  while i < text.length() {
+  while i < scanner.end_offset {
     let c = text[i].unsafe_to_char()
     if is_mm_space(c) {
       if c == '\r' {
@@ -113,7 +115,7 @@ fn scan_next(scanner : MMScanner) -> Result[MMToken?, MMError] {
     }
     let start = i
     let start_column = column
-    while i < text.length() && !is_mm_space(text[i].unsafe_to_char()) {
+    while i < scanner.end_offset && !is_mm_space(text[i].unsafe_to_char()) {
       i = i + 1
       column = column + 1
     }
@@ -255,4 +257,37 @@ fn prepare_scanner(
   scanner.comment = None
   scanner.token_count = 0
   Ok((scanner, count))
+}
+
+///|
+// A bounded cursor for diagnostic rescans. It shares the loaded source text
+// without slicing or copying it, starts at the target declaration's first token,
+// and never reads past the declaration's end. Load-time checks already ran on
+// this text, so the file-size and ASCII limits are not re-applied and none of
+// the session's budgets are consumed. `max_tokens` here is only a local stop:
+// a declaration has at least as many bytes as tokens, and comments are not
+// counted.
+fn scanner_for_diagnostic(
+  source : String,
+  text : String,
+  start : Int,
+  end : Int,
+  line : Int,
+  column : Int,
+) -> MMScanner? {
+  if start < 0 || start >= end || end > text.length() || line < 1 || column < 1 {
+    return None
+  }
+  Some({
+    source,
+    text,
+    limits: { ..default_limits(), max_tokens: end - start, },
+    end_offset: end,
+    offset: start,
+    line,
+    column,
+    previous_cr: false,
+    comment: None,
+    token_count: 0,
+  })
 }

@@ -19,21 +19,29 @@ fn execute_proof(session : MMSession) -> Result[Unit, MMError] {
   }
   // Validate every label before executing up to the first unknown step.
   // An unknown marker does not make malformed labels or forward references legal.
-  for label in target.proof {
+  for index = 0; index < target.proof.length(); index = index + 1 {
+    let label = target.proof[index]
     if label != "?" {
       match checked_label(session, label) {
         Ok(_) => ()
-        Err(err) => return Err(err)
+        Err(err) => return Err(proof_token_error(session, err, index))
       }
     }
   }
-  for label in target.proof {
+  for index = 0; index < target.proof.length(); index = index + 1 {
+    let label = target.proof[index]
     if label == "?" {
-      return Err(proof_error(target, "IncompleteProof", "Proof contains ?"))
+      return Err(
+        proof_token_error(
+          session,
+          proof_error(target, "IncompleteProof", "Proof contains ?"),
+          index,
+        ),
+      )
     }
     match execute_op(session, ApplyLabel(label)) {
       Ok(_) => ()
-      Err(err) => return Err(err)
+      Err(err) => return Err(proof_token_error(session, err, index))
     }
   }
   Ok(())
