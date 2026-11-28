@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "controlled_sources": {
+    "essential-and-stack.mm": {"source_sha256":"aae322987823e43294f40ab6ac5e9474e994dcf1b2cc180e10230b37de8587bc","goal":["t","c"]},
+    "typecode.mm": {"source_sha256":"ab33e5cc0bce5b157056e1a1f31f99f31e019db77a7cca0e13219a081430810f","goal":["t","c"]},
+    "disjoint-retain.mm": {"source_sha256":"22bfd91d5f3d3e024a8e1eca321331d14cb32e8a13fd819abfc43d9503e7c868","goal":["t","x","x"]},
+    "disjoint-rewind.mm": {"source_sha256":"1922d50172ff404b27277e5dc4c313a73a21dcf52b98900cc4b9e9885fea2011","goal":["t","k"]}
+  },
+  "tasks": [
+    {
+      "id": "essential-retain",
+      "file": "essential-and-stack.mm",
+      "expected_code": "EssentialMismatch",
+      "first_labels": ["good","mismatch"],
+      "answer": {"base":"current","labels":["finish"]}
+    },
+    {
+      "id": "essential-rewind",
+      "file": "essential-and-stack.mm",
+      "expected_code": "EssentialMismatch",
+      "initial_labels": ["good"],
+      "first_labels": ["wrong","finish"],
+      "answer": {"base":"checkpoint","labels":["finish"]}
+    },
+    {
+      "id": "underflow-retain",
+      "file": "essential-and-stack.mm",
+      "expected_code": "StackUnderflow",
+      "first_labels": ["good","pair"],
+      "answer": {"base":"current","labels":["finish"]}
+    },
+    {
+      "id": "underflow-rewind",
+      "file": "essential-and-stack.mm",
+      "expected_code": "StackUnderflow",
+      "first_labels": ["wrong","pair"],
+      "answer": {"base":"checkpoint","labels":["good","finish"]}
+    },
+    {
+      "id": "typecode-retain",
+      "file": "typecode.mm",
+      "expected_code": "TypecodeMismatch",
+      "first_labels": ["good","convert"],
+      "answer": {"base":"current","labels":["finish"]}
+    },
+    {
+      "id": "typecode-rewind",
+      "file": "typecode.mm",
+      "expected_code": "TypecodeMismatch",
+      "first_labels": ["wrong","convert"],
+      "answer": {"base":"checkpoint","labels":["good","finish"]}
+    },
+    {
+      "id": "disjoint-retain",
+      "file": "disjoint-retain.mm",
+      "expected_code": "DisjointViolation",
+      "first_labels": ["tx","tx","join"],
+      "answer": {"base":"current","labels":["merge"]}
+    },
+    {
+      "id": "disjoint-rewind",
+      "file": "disjoint-rewind.mm",
+      "expected_code": "DisjointViolation",
+      "first_labels": ["tx","ty","join"],
+      "answer": {"base":"checkpoint","labels":["seed"]}
+    },
+    {
+      "id": "demo0-th1",
+      "upstream_fixture": "set-demo0",
+      "context_label": "th1",
+      "goal": ["|-","t","=","t"],
+      "expected_code": "StackUnderflow",
+      "first_labels": ["tt","mp"],
+      "answer": {"base":"current","labels":["tze","tpl","tt","weq","tt","tt","weq","tt","a2","tt","tze","tpl","tt","weq","tt","tze","tpl","tt","weq","tt","tt","weq","wim","tt","a2","tt","tze","tpl","tt","tt","a1","mp","mp"]},
+      "source_sha256": "9b4ab1121f818ef3d378aac18f1afa20d443903e508831c41ca1b65c62231647"
+    },
+    {
+      "id": "miu-theorem1",
+      "upstream_fixture": "set-miu",
+      "context_label": "theorem1",
+      "goal": ["|-","M","U","I","I","U"],
+      "expected_code": "StackUnderflow",
+      "first_labels": ["we","II"],
+      "answer": {"base":"current","labels":["wM","wU","wI","we","wI","wU","we","wU","wI","wU","we","wM","we","wI","wU","we","wM","wI","wI","wI","we","wI","wI","we","wI","ax","II","II","I_","III","II","IV"]},
+      "source_sha256": "4bb344f5f146e6a310bac9ef40e6e606f86191c958bca7a20da30033b7826b19"
+    },
+    {
+      "id": "hol-syl",
+      "upstream_fixture": "set-hol",
+      "context_label": "syl",
+      "goal": ["|-","R","|=","T"],
+      "expected_code": "StackUnderflow",
+      "first_labels": ["tr","ax-syl"],
+      "answer": {"base":"current","labels":["ts","tt","ax-syl.1","ax-syl.2","ax-syl"]},
+      "source_sha256": "66a2ad7efa8e5eb8f13273e9371df0bfe680da429d0ca607216b247d4704c8c5"
+    },
+    {
+      "id": "hol-jca",
+      "upstream_fixture": "set-hol",
+      "context_label": "jca",
+      "goal": ["|-","R","|=","(","S",",","T",")"],
+      "expected_code": "StackUnderflow",
+      "first_labels": ["tr","ax-jca"],
+      "answer": {"base":"current","labels":["ts","tt","ax-jca.1","ax-jca.2","ax-jca"]},
+      "source_sha256": "044e3eed41ed26a4a0e2a05c58cb73daf30cd5efe490a1829408446ea032d067"
+    }
+  ]
+}

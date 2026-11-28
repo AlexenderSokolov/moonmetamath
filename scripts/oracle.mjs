@@ -3,49 +3,60 @@ import { resolve, dirname, relative, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { classifyC } from '../web/c-verdict.mjs';
+
+export { classifyC };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const source = { repo: 'metamath/metamath-exe', commit: '9898f5d1bb27045d764dd01672862a1c2a3b4f5e', license: 'GPL-2.0-or-later' };
 const posix = value => value.replaceAll('\\', '/');
 const enginePath = resolve(root, '.references/metamath-exe', process.platform === 'win32' ? 'metamath.exe' : 'metamath');
+const sha256 = data => createHash('sha256').update(data).digest('hex');
 
-export function classifyC(stdout, stderr, exitCode, error) {
-  const output = stdout + '\n' + stderr;
-  if (error) return { status: error.code === 'ENOENT' ? 'not_available' : 'error', evidence: [error.message] };
-  const toolFailures = output.split(/\r?\n/).filter(line => /BUG CHECK|\*\*\* BUG #|Segmentation fault|program was aborted/i.test(line));
-  if (toolFailures.length) return { status: 'error', evidence: toolFailures };
-  const errors = output.split(/\r?\n/).filter(line => /\?Error|\?Fatal/i.test(line));
-  if (errors.length) return { status: 'invalid', evidence: errors };
-  if (exitCode !== 0) return { status: 'error', evidence: [`process exit ${exitCode}`] };
-  const incomplete = output.split(/\r?\n/).filter(line => /\??Warning.*(?:incomplete|unproved|not proved)|proof.*(?:incomplete|not complete)|has not been proved/i.test(line));
-  if (incomplete.length) return { status: 'incomplete', evidence: incomplete };
-  // The command echo and terminal completion are both required. READ alone is not verification.
-  const completion = output.split(/\r?\n/).filter(line => /All proofs in the database were verified|No \$p statements were found|No proofs were found/i.test(line));
-  if (/MM>\s*verify proof \*/i.test(output) && completion.length) return { status: 'valid', evidence: completion };
-  return { status: 'error', evidence: ['No recognized proof-verification completion; inspect raw output.'] };
+async function executableDigest(path) {
+  try { return sha256(await readFile(path)); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 
-export async function verify(file, out, engine = 'metamath-exe') {
+export async function cVerifierIdentity() {
+  return { engine: 'metamath-exe', source, executableSha256: await executableDigest(enginePath),
+    command_template: ['read "candidate.mm"', 'verify proof *', 'exit'] };
+}
+
+export async function verify(file, out, engine = 'metamath-exe', { requireProof = false, execute = spawnSync } = {}) {
   if (!['metamath-exe', 'mmreference'].includes(engine)) throw new Error(`Unsupported engine: ${engine}`);
   const input = resolve(root, file);
   if (/[\r\n"]/.test(input)) throw new Error('Reference adapter requires a path without newline or double quote.');
   const commands = engine === 'metamath-exe' ? [`read "${basename(input)}"`, 'verify proof *', 'exit'] : [resolve(root, '.references/mmreference/mmreference.py'), input];
   const executable = engine === 'metamath-exe' ? enginePath : process.env.PYTHON || 'python';
   const cwd = dirname(input);
-  const run = spawnSync(executable, commands, { cwd, encoding: 'utf8', input: '', timeout: 120000, maxBuffer: 32 * 1024 * 1024 });
+  const checkedExecutable = engine === 'metamath-exe' ? executable : commands[0];
+  const inputSha256Before = sha256(await readFile(input));
+  const executableSha256Before = await executableDigest(checkedExecutable);
+  const run = await execute(executable, commands, { cwd, encoding: 'utf8', input: '', timeout: 120000, maxBuffer: 32 * 1024 * 1024 });
   const stdout = run.stdout || '', stderr = run.stderr || '';
   let classified;
-  if (engine === 'metamath-exe') classified = classifyC(stdout, stderr, run.status, run.error);
+  if (engine === 'metamath-exe') classified = classifyC(stdout, stderr, run.status, run.error, { requireProof });
   else {
     const lines = stdout.trim().split(/\r?\n/);
     const match = lines.length === 1 && lines[0].match(/^(verify|error|warn)\t/);
     classified = run.error || run.status !== 0 || !match ? { status: run.error?.code === 'ENOENT' ? 'not_available' : 'error', evidence: [run.error?.message || stderr || 'No recognized reference result'] } : { status: { verify: 'valid', error: 'invalid', warn: 'incomplete' }[match[1]], evidence: lines };
   }
-  const data = await readFile(input);
-  let executableSha256 = null;
+  const inputSha256 = sha256(await readFile(input));
+  const executableSha256 = await executableDigest(checkedExecutable);
+  if (inputSha256Before !== inputSha256 || executableSha256Before !== executableSha256) {
+    classified = { status: 'error', evidence: ['Candidate or verifier changed during the proof check'] };
+  }
   const engineSource = engine === 'metamath-exe' ? source : { repo: 'LegionMammal978/mm-verifier-tests', commit: '9b4165b8c9ac7a27c18dcf836c42979ca4b7a67f', license: 'CC0-1.0' };
-  try { executableSha256 = createHash('sha256').update(await readFile(engine === 'metamath-exe' ? executable : commands[0])).digest('hex'); } catch {}
-  const result = { schemaVersion: 1, engine, source: engineSource, executable: engine === 'metamath-exe' ? posix(relative(root, enginePath)) : executable, executableSha256, file: posix(relative(root, input)), inputSha256: createHash('sha256').update(data).digest('hex'), command: [executable, ...commands], cwd, exitCode: run.status, signal: run.signal, error: run.error?.message ?? null, ...classified };
+  const result = {
+    schemaVersion: 1, engine, source: engineSource,
+    executable: engine === 'metamath-exe' ? posix(relative(root, enginePath)) : executable,
+    executableSha256, executableSha256Before, file: posix(relative(root, input)), inputSha256, inputSha256Before,
+    stdoutSha256: sha256(stdout), stderrSha256: sha256(stderr),
+    command: [executable, ...commands], cwd, exitCode: run.status, signal: run.signal, error: run.error?.message ?? null,
+    ...classified,
+  };
+  if (out === null) return { ...result, stdout, stderr, errorCode: run.error?.code ?? null };
   await mkdir(out, { recursive: true });
   await writeFile(resolve(out, 'stdout.txt'), stdout);
   await writeFile(resolve(out, 'stderr.txt'), stderr);

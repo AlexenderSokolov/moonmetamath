@@ -4,11 +4,12 @@
 pub struct Engine {
   priv databases : Map[String, MMDatabase]
   priv sessions : Map[String, (String, MMSession)]
+  priv repairs : Map[String, (String, MMRepair)]
 }
 
 ///|
 pub fn new_engine() -> Engine {
-  { databases: Map([]), sessions: Map([]), }
+  { databases: Map([]), sessions: Map([]), repairs: Map([]), }
 }
 
 ///|
@@ -263,39 +264,99 @@ fn session_view_json(v : MMSessionView) -> Json {
 }
 
 ///|
-fn rules_json(page : MMRulePage) -> Json {
+fn rule_json(rule : MMRule) -> Json {
   jobject([
+    ("label", jstring(rule.label)),
+    ("kind", jstring(rule.kind)),
+    ("conclusion", jstrings(rule.conclusion)),
     (
-      "rules",
+      "mandatory_hypotheses",
       Json::array(
-        page.rules.map(rule => {
+        rule.mandatory_hypotheses.map(h => {
           jobject([
-            ("label", jstring(rule.label)),
-            ("kind", jstring(rule.kind)),
-            ("conclusion", jstrings(rule.conclusion)),
-            (
-              "mandatory_hypotheses",
-              Json::array(
-                rule.mandatory_hypotheses.map(h => {
-                  jobject([
-                    ("label", jstring(h.label)),
-                    ("kind", jstring(h.kind)),
-                    ("expression", jstrings(h.expression)),
-                  ])
-                }),
-              ),
-            ),
-            (
-              "disjoint",
-              Json::array(rule.disjoint.map(p => jstrings([p.0, p.1]))),
-            ),
+            ("label", jstring(h.label)),
+            ("kind", jstring(h.kind)),
+            ("expression", jstrings(h.expression)),
           ])
         }),
       ),
     ),
+    ("disjoint", Json::array(rule.disjoint.map(p => jstrings([p.0, p.1])))),
+  ])
+}
+
+///|
+fn rules_json(page : MMRulePage) -> Json {
+  jobject([
+    ("rules", Json::array(page.rules.map(rule_json))),
     ("total", jnumber(page.total)),
     ("offset", jnumber(page.offset)),
   ])
+}
+
+///|
+fn exact_rules_json(
+  db : MMDatabase,
+  target : String,
+  labels : Array[String],
+) -> Result[Json, MMError] {
+  if labels.any(label => label.is_empty()) ||
+    labels.fold(init=0, (bytes, label) => bytes + label.length()) > 48 * 1024 {
+    return Err(
+      wire_error("InputError", "Expected bounded nonempty rule labels"),
+    )
+  }
+  let session = match start_proof(db, target, default_limits()) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let mandatory : Array[String] = []
+  let missing : Array[String] = []
+  let oversized : Array[String] = []
+  let rules : Array[Json] = []
+  let seen : Map[String, Bool] = Map([])
+  let target = db.statements[session.target_index]
+  if labels.is_empty() {
+    let mut bytes = 48 * 1024 - 2
+    for label in target.hypotheses {
+      let size = jstring(label).stringify().length() + 1
+      if size <= bytes {
+        mandatory.push(label)
+        bytes -= size
+      }
+    }
+  }
+  let mut remaining = 48 * 1024 - 2
+  for label in labels {
+    if seen.contains(label) {
+      continue
+    }
+    seen[label] = true
+    if target.hypotheses.contains(label) {
+      mandatory.push(label)
+    }
+    match checked_label(session, label) {
+      Err(_) => missing.push(label)
+      Ok(decl) => {
+        let rule = rule_json(describe_rule(db, decl))
+        let bytes = rule.stringify().length() + 1
+        if bytes <= remaining {
+          rules.push(rule)
+          remaining -= bytes
+        } else {
+          oversized.push(label)
+        }
+      }
+    }
+  }
+  Ok(
+    jobject([
+      ("rules", Json::array(rules)),
+      ("missing", jstrings(missing)),
+      ("oversized", jstrings(oversized)),
+      ("mandatory", jstrings(mandatory)),
+    ]),
+  )
 }
 
 ///|
@@ -317,6 +378,7 @@ fn dispatch_request(
     "start" | "replay" => ["database_id", "target_label", "limits"]
     "rules" =>
       ["database_id", "target_label", "query", "typecode", "offset", "limit"]
+    "rules_exact" => ["database_id", "target_label", "labels"]
     "create_goal" =>
       [
         "database_id", "context_label", "new_label", "goal", "limits", "include_report",
@@ -324,6 +386,15 @@ fn dispatch_request(
     "apply_label" | "preview" => ["session_id", "label"]
     "rewind" => ["session_id", "successful_step_count"]
     "export" => ["session_id", "new_label"]
+    "repair_start" =>
+      [
+        "database_id", "target_label", "initial_labels", "limits", "mode", "selection",
+        "path_limit",
+      ]
+    "repair_submit" => ["repair_id", "expected_round", "base", "labels"]
+    "repair_try" => ["repair_id", "expected_round", "candidates"]
+    "repair_export" => ["repair_id", "new_label"]
+    "repair_inspect" | "repair_close" | "goal_plan" => ["repair_id"]
     "inspect" | "finish" | "close_session" => ["session_id"]
     "reset" => []
     _ => return Err(wire_error("InputError", "Unknown operation: " + op))
@@ -351,7 +422,11 @@ fn dispatch_request(
   if op == "reset" {
     wire_databases.clear()
     wire_sessions.clear()
+    engine.repairs.clear()
     return Ok((Json::null(), Json::null(), []))
+  }
+  if op.has_prefix("repair_") || op == "goal_plan" {
+    return dispatch_repair(engine, req, op, limits)
   }
   if op == "load" {
     if wire_databases.length() >= 16 {
@@ -412,7 +487,8 @@ fn dispatch_request(
     )
   }
   if [
-      "verify", "list", "theorems", "start", "replay", "rules", "create_goal", "unload_database",
+      "verify", "list", "theorems", "start", "replay", "rules", "rules_exact", "create_goal",
+      "unload_database",
     ].contains(op) {
     let id = match field_string(req, "database_id") {
       Ok(v) => v
@@ -435,8 +511,31 @@ fn dispatch_request(
           )
         }
       }
+      for _, (owner, _) in engine.repairs {
+        if owner == id {
+          return Err(
+            wire_error(
+              "DatabaseInUse", "Close all sessions before unloading their database",
+            ),
+          )
+        }
+      }
       wire_databases.remove(id)
       return Ok((Json::null(), Json::null(), []))
+    }
+    if op == "rules_exact" {
+      let target = match field_string(req, "target_label") {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      let labels = match
+        repair_labels(json_field(req, "labels").unwrap_or(Json::null()), 32) {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      return exact_rules_json(db, target, labels).map(value => {
+        (value, Json::null(), [])
+      })
     }
     if op == "rules" {
       let target = match field_string(req, "target_label") {
@@ -682,7 +781,7 @@ fn dispatch_request(
         ),
       )
     }
-    if wire_sessions.length() >= 64 {
+    if wire_sessions.length() + engine.repairs.length() >= 64 {
       return Err(
         wire_error(
           "ResourceLimit", "Session handle limit reached; reset context",

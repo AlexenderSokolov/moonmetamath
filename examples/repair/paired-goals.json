@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "source_commit": "b4c3130f3b8081e1e4a33b47321141359e3380ae",
+  "diagnostic": {
+    "hol": ["eqtru", "beta"],
+    "nf": ["3mix1", "3jao"]
+  },
+  "formal": {
+    "hol": ["eqid", "ded", "ceq1", "oveq1", "wal", "19.8a"],
+    "nf": ["3anibar", "3jca", "3an1rs", "pm3.2an3", "3orbi123i", "nannan"]
+  }
+}

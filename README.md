@@ -72,6 +72,8 @@ call('unload_database', { database_id });
 ```sh
 node bin/moonmetamath.mjs verify database.mm --max-operations 100000000
 node bin/moonmetamath.mjs session database.mm --theorem th --actions actions.json --export candidate.mm --new-label candidate
+node bin/moonmetamath.mjs repair database.mm --theorem th --goal-directed --export goal-candidate.mm
+node bin/moonmetamath.mjs check-c goal-candidate.mm --format text
 ```
 
 动作文件示例：
@@ -80,13 +82,13 @@ node bin/moonmetamath.mjs session database.mm --theorem th --actions actions.jso
 {"schema_version":1,"actions":[{"operation":"apply_label","label":"ax"}]}
 ```
 
-CLI 在受限 Worker 中运行，默认截止时间 120 秒，可用 `--timeout-ms` 调整。`--max-operations` 控制核心操作额度。导出不覆盖已有文件，`--new-label` 指定数据库内的新标签。参数和退出码见 [CLI](docs/CLI.md)。
+核心文件命令在受限 Worker 中运行，默认截止时间 120 秒，可用 `--timeout-ms` 调整。`--max-operations` 控制核心操作额度。导出不覆盖已有文件，`--new-label` 指定数据库内的新标签。`check-c` 使用另行取得的本机 Metamath C 检查器。 [CLI 参数和退出码](docs/CLI.md)
 
 ## Web 工作台
 
-源码目录运行 `node scripts/serve.mjs --port 4173`，打开 [本地工作台](http://127.0.0.1:4173/web/)。发行包可通过静态 HTTP 服务打开 `web/`。
+把站点目录放在普通静态服务器上，或在源码目录运行 `node scripts/serve.mjs --port 4173`。包含 C WebAssembly 的工作台可以独立检查刚导出的证明，也可以从「检查本机证明」选择已有的 `.mm`。证明与原始诊断都在浏览器内处理。 [本地工作台](http://127.0.0.1:4173/web/) · [静态站点构建和检查用法](docs/CLI.md#独立-c-检查)
 
-加载数据库后可查询定理和规则、构造证明、查看原证明回放、保存工作文件或导出 `.mm`。定理面板每页显示 100 项，搜索覆盖整个数据库的标签和结论。取消会终止 Worker；继续时重新加载或恢复保存文件。
+加载数据库后可查询定理和规则、构造证明、查看原证明回放、保存工作文件或导出 `.mm`。选定目标后，可在「求证与修复」生成候选并试执行。定理面板每页显示 100 项，搜索覆盖整个数据库的标签和结论。取消会终止 Worker，继续时可重新加载或恢复保存文件。 [候选规划用法](docs/CLI.md#按目标生成证明候选)
 
 完整 set.mm 的既有验证与工作台记录见 [大库说明](docs/LARGE_WORKBENCH.md)，该规模输入需显式选择一亿操作预算。支持范围、默认额度和参考检查器差异见 [兼容性](docs/COMPATIBILITY.md)。
 

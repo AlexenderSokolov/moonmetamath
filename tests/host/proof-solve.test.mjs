@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { root } from '../../bin/host.mjs';
+import { solveProof } from '../../bin/proof-solve.mjs';
+
+test('unknown-goal model intake searches a bounded visible window in a wide theory', async () => {
+  const filler = Array.from({ length: 1001 }, (_, index) => `ax${index} $a t a $.`).join('\n');
+  const text = `$c t a c $. ${filler} goal-rule $a t c $. target $p t c $= ? $. future $a t c $.`;
+  const parent = await mkdtemp(join(root, 'artifacts', 'proof-solve-'));
+  const out = join(parent, 'run');
+  let calls = 0;
+  const result = await solveProof({ bundle: { entry: 'wide.mm', sources: [{ source_id: 'wide.mm', text }] },
+    target: 'target', out, policy: async observation => {
+      calls++;
+      assert.equal(observation.available_rules.some(rule => rule.label === 'goal-rule'), true);
+      assert.equal(observation.available_rules.some(rule => ['target', 'future'].includes(rule.label)), false);
+      assert.ok(observation.available_rules.length <= 96);
+      assert.equal(Object.hasOwn(observation, 'answer'), false);
+      assert.equal(Object.hasOwn(observation, 'sources'), false);
+      return { transport: 'official-codex-cli-chatgpt-auth', exit_code: 0, stderr: '', reason: null,
+        stdout: [
+          { type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify({ candidates: [
+            { base: 'current', labels: ['goal-rule'] },
+          ] }) } },
+          { type: 'turn.completed', usage: { input_tokens: 7, output_tokens: 2 } },
+        ].map(event => JSON.stringify(event)).join('\n') };
+    } });
+  assert.equal(calls, 1);
+  assert.equal(result.visible_rules, 1002);
+  assert.equal(result.status, 'verified');
+  assert.equal(result.oracle.status, 'valid');
+  const { value: input } = JSON.parse(await readFile(join(out, 'round-1/input.json')));
+  assert.ok(input.bytes <= 48 * 1024);
+  assert.ok(input.windows.some(window => window.matches === 1002));
+});
+
+test('an exact active hypothesis cannot be crowded out by earlier substring hits', async () => {
+  const filler = Array.from({ length: 60 }, (_, index) => `oldh${index} $a t b $.`).join('\n');
+  const text = `$c t a b z $. ${filler} ai-repair-candidate $p t b $= oldh0 $. \${ h $e t a $. goal-rule $a t z $. target $p t z $= ? $. $}`;
+  const parent = await mkdtemp(join(root, 'artifacts', 'proof-solve-'));
+  const out = join(parent, 'run');
+  const result = await solveProof({ bundle: { entry: 'scope.mm', sources: [{ source_id: 'scope.mm', text }] }, target: 'target', out });
+  assert.equal(result.status, 'verified');
+  assert.match(result.export_label, /^moonmm-solve-/);
+  const { value: step } = JSON.parse(await readFile(join(out, 'round-1/execution.json')));
+  assert.deepEqual(step.proposal.candidates[0].labels, ['h', 'goal-rule']);
+});

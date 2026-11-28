@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "status": "reviewed",
+  "contracts": [
+    {
+      "id": "label-alphabet",
+      "symbol": "src/core/environment.mbt#valid_label",
+      "rely": "The checker takes a string as an input token.",
+      "guarantee": "A nonempty ASCII label using letters, digits, dot, hyphen or underscore is valid. In particular, its upper endpoint Z is admitted.",
+      "evidence": [
+        { "file": "src/core/environment.mbt", "line": 74, "end_line": 88 },
+        { "file": "src/core/environment.mbt", "line": 165, "end_line": 167 }
+      ],
+      "probes": [
+        { "args": ["Z"], "expected": "true" },
+        { "args": ["Z!"], "expected": "false" },
+        { "args": [""], "expected": "false" }
+      ],
+      "tests": [],
+      "proof": null
+    }
+  ]
+}

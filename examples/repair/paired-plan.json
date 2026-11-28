@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "mode": "paired_search",
+  "selection": "evidence",
+  "path_limit": 2,
+  "initial_labels": [],
+  "rounds": [
+    {"candidates": [
+      {"path_id": "p0", "base": "current", "labels": ["axb"]},
+      {"path_id": "p0", "base": "current", "labels": ["axa", "keep"]}
+    ]},
+    {"candidates": [
+      {"path_id": "p1-0", "base": "current", "labels": ["axb"]},
+      {"path_id": "p1-1", "base": "current", "labels": ["need-b"]}
+    ]},
+    {"candidates": [
+      {"path_id": "p2-0", "base": "checkpoint", "labels": ["rule"]},
+      {"path_id": "p2-hold-1", "base": "current", "labels": ["rule"]}
+    ]}
+  ]
+}

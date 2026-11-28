@@ -65,17 +65,96 @@
           <div class="rule-columns"><div><div id="rules-list" class="rules-list"><p class="muted">选择目标后显示其可见规则。</p></div><div class="rule-pagination"><button id="rules-prev" class="button quiet" disabled>← 上页</button><span id="rules-count" class="muted">0 条</span><button id="rules-next" class="button quiet" disabled>下页 →</button></div></div><div id="rule-detail" class="rule-detail"><p class="muted">选择规则，查看其必要假设与结论。</p></div></div>
           <div class="rule-actions"><button id="preview-rule" class="button secondary" disabled>预览当前栈上的一步</button><button id="apply-rule" class="button" disabled>应用所选规则</button></div><div id="preview-output" class="preview-output" role="status" aria-live="polite" hidden></div>
         </details>
+        <section class="repair-workbench" aria-labelledby="repair-heading">
+          <div class="panel-intro">
+            <div><h3 id="repair-heading">求证与修复</h3><p>从当前证明栈生成候选，或手动输入规则标签。</p></div>
+            <div class="repair-buttons">
+              <button id="repair-plan" type="button" class="button secondary" disabled>生成候选</button>
+              <button id="repair-start" type="button" class="button secondary" disabled>开启修复</button>
+              <button id="repair-close" type="button" class="button quiet" hidden>返回手动构造</button>
+            </div>
+          </div>
+          <div id="repair-settings" class="repair-settings">
+            <label for="repair-mode">修复模式</label>
+            <select id="repair-mode">
+              <option value="search">保留一条路径</option>
+              <option value="paired_search">成对搜索</option>
+            </select>
+            <div id="repair-paired-options" hidden>
+              <label for="repair-selection">候选排序</label>
+              <select id="repair-selection">
+                <option value="progress">按进展</option>
+                <option value="evidence">按证据，再按进展</option>
+              </select>
+              <label for="repair-path-limit">保留路径数</label>
+              <select id="repair-path-limit"><option value="1">1 条</option><option value="2" selected>2 条</option></select>
+            </div>
+          </div>
+          <div id="repair-work" hidden>
+            <p id="repair-status" class="muted" role="status"></p>
+            <div id="repair-stacks" class="repair-columns">
+              <div><h4>当前栈</h4><div id="repair-current-stack"></div></div>
+              <div><h4>回退后的栈</h4><div id="repair-checkpoint-stack"></div></div>
+            </div>
+            <div id="repair-paths" class="repair-paths" aria-label="保留的路径" hidden></div>
+            <div id="repair-planning" class="repair-planning" aria-live="polite" hidden></div>
+            <form id="repair-form">
+              <div class="repair-columns">
+                <div>
+                  <div id="repair-path-field-1" hidden>
+                    <label for="repair-path-1">候选 1 的路径</label>
+                    <select id="repair-path-1"></select>
+                  </div>
+                  <label for="repair-base-1">候选 1 的基线</label>
+                  <select id="repair-base-1"><option value="current">当前栈</option><option value="checkpoint" disabled>回退后的栈</option></select>
+                  <label for="repair-labels-1">候选 1 的规则标签</label>
+                  <textarea id="repair-labels-1" rows="2" placeholder="以空格或换行分隔" required spellcheck="false"></textarea>
+                </div>
+                <div>
+                  <div id="repair-path-field-2" hidden>
+                    <label for="repair-path-2">候选 2 的路径</label>
+                    <select id="repair-path-2"></select>
+                  </div>
+                  <label for="repair-base-2">候选 2 的基线</label>
+                  <select id="repair-base-2"><option value="current">当前栈</option><option value="checkpoint" disabled>回退后的栈</option></select>
+                  <label for="repair-labels-2">候选 2 的规则标签（可空）</label>
+                  <textarea id="repair-labels-2" rows="2" placeholder="以空格或换行分隔" spellcheck="false"></textarea>
+                </div>
+              </div>
+              <label id="repair-overlap-field" hidden><input id="repair-overlap" type="checkbox" disabled> 同一基线的两条候选重叠时，改为执行一条</label>
+              <button id="repair-submit" type="submit" class="button" disabled>试执行本轮候选</button>
+            </form>
+            <ol id="repair-attempts" class="repair-attempts" aria-label="本轮候选结果"></ol>
+          </div>
+        </section>
       </section>
       <section id="replay-panel" role="tabpanel" aria-labelledby="replay-tab" class="action-panel" hidden>
         <div class="panel-intro"><div><h3>原证明回放</h3><p>查看核心检查后的原证明步骤。</p></div><button id="run-replay" class="button" disabled>检查并回放</button></div>
         <div id="replay-controls" hidden><div class="replay-navigation"><button id="replay-prev" class="button quiet">← 上一步</button><label for="replay-position" class="sr-only">回放位置</label><input id="replay-position" type="range" min="0" max="0" value="0"><span id="replay-progress">0 / 0</span><button id="replay-next" class="button secondary">下一步 →</button></div><div id="proof-labels" class="proof-labels" aria-label="原证明动作"></div></div>
       </section>
-      <div class="proof-grid">
+      <div id="proof-grid" class="proof-grid">
         <section class="surface stack-panel"><div class="section-heading"><h3>证明栈 <span class="heading-en">STACK</span></h3><span id="stack-count" class="count">0</span></div><div id="stack"><div class="empty-state"><span aria-hidden="true">∅</span><strong>栈为空</strong><p>应用假设或断言后，表达式会出现在这里。</p></div></div></section>
         <section class="surface event-panel"><div class="section-heading"><h3>这一步 <span class="heading-en">STEP DETAIL</span></h3><span id="event-label" class="badge neutral">等待动作</span></div><div id="event"><p class="muted">成功步骤将显示必要假设、同时代换及栈变化。</p></div><details class="history-details"><summary>已确认的动作</summary><ol id="history" class="history"></ol></details></section>
       </div>
       <section class="save-panel" aria-label="保存与恢复工作"><div><h3>保存与恢复</h3><p>保存工作文件以便继续；导入时重新检查，失败保留当前工作。</p></div><div class="save-actions"><button id="save-work" class="button secondary" disabled>下载工作 .json</button><label class="button secondary import-picker" for="import-work">导入工作文件<input id="import-work" type="file" accept=".json,application/json"></label><button id="restore-last" class="button secondary" disabled>恢复本机上次保存</button></div><p id="local-save-info" class="muted">保存时，至多 2 MiB 的工作文件也会存入本机浏览器。</p></section>
-      <section class="export-panel"><div><h3>导出证明</h3><p id="export-hint">手动构造完成并通过检查后，可导出自足 .mm 文件。</p></div><div class="export-actions"><label class="sr-only" for="export-label">新定理标签</label><input id="export-label" value="moonmm-result" aria-label="新定理标签" spellcheck="false"><button id="export" class="button" disabled>下载 .mm <span aria-hidden="true">↓</span></button></div></section>
+      <section class="export-panel"><div><h3>导出证明</h3><p id="export-hint">手动构造完成并通过检查后，可导出自足 .mm 文件。</p></div><div class="export-actions"><label class="sr-only" for="export-label">新定理标签</label><input id="export-label" value="moonmm-result" aria-label="新定理标签" spellcheck="false"><button id="export" class="button" disabled>下载 .mm <span aria-hidden="true">↓</span></button><button id="c-check" class="button secondary" type="button" disabled>独立 C 检查</button></div></section>
+      <section class="c-check-file-panel" aria-labelledby="c-check-file-heading">
+        <h3 id="c-check-file-heading">检查本机证明</h3>
+        <p id="c-check-file-help" class="muted">选择自足的 ASCII .mm 文件，最多 64 MiB。文件在浏览器内检查。</p>
+        <form id="c-check-file-form">
+          <label class="sr-only" for="c-check-file">选择本机 .mm 证明</label>
+          <input id="c-check-file" type="file" accept=".mm" aria-describedby="c-check-file-help">
+          <button id="c-check-file-submit" class="button secondary" type="submit" disabled>检查所选文件</button>
+        </form>
+      </section>
+      <section id="c-check-result" class="c-check-result" aria-label="独立 C 检查结果" hidden>
+        <p id="c-check-status" role="status"></p>
+        <p id="c-check-input-source" class="muted"></p>
+        <ul id="c-check-diagnostics"></ul>
+        <p id="c-check-identity" class="muted"></p>
+        <details id="c-check-output" hidden><summary>C 检查器原始输出</summary><pre id="c-check-raw"></pre></details>
+        <p id="c-check-source" class="muted" hidden><a href="../dist/metamath-wasm/source.tar.gz">Metamath C 对应源码、构建说明和许可</a></p>
+      </section>
       <footer>MoonMetamath · Metamath 验证与证明执行</footer>
     </main>
   </div>

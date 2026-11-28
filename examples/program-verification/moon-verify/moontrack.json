@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "status": "reviewed",
+  "contracts": [
+    {
+      "id": "terminal-run-status",
+      "symbol": "tracking.mbt#is_valid_transition",
+      "rely": "The caller passes the current and requested status of an existing run.",
+      "guarantee": "Completed is terminal. In particular, it cannot become Running or Completed again.",
+      "evidence": [{ "file": "tracking.mbt", "line": 345, "end_line": 368 }],
+      "probes": [
+        { "args": ["Completed", "Running"], "expected": "false" },
+        { "args": ["Failed", "Running"], "expected": "true" }
+      ],
+      "tests": [{ "file": "tracking_test.mbt", "name": "complete_run rejects already completed run" }],
+      "proof": null
+    }
+  ]
+}

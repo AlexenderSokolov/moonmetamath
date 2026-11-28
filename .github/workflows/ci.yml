@@ -2,6 +2,7 @@ name: Verify MoonMetamath
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -36,6 +37,15 @@ jobs:
         run: node scripts/toolchain.mjs version
       - name: Fetch pinned fixtures and build independent C checker
         run: node scripts/fixtures.mjs fetch --profile october
+      - name: Build GPL Metamath C for the static site
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 4.0.23 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/moonmm-emsdk"
+          "$RUNNER_TEMP/moonmm-emsdk/emsdk" install 4.0.23
+          "$RUNNER_TEMP/moonmm-emsdk/emsdk" activate 4.0.23
+          source "$RUNNER_TEMP/moonmm-emsdk/emsdk_env.sh"
+          node scripts/build-c-wasm.mjs
       - name: Format, interfaces, both backends, host integration and 79 fixtures
         run: node scripts/check.mjs
       - name: Fresh workspace consumer through the public API
@@ -52,17 +62,21 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Browser lifecycle, restore, cancellation and independently checked download
         run: node scripts/browser-check.mjs --out artifacts/browser-v03-ci
-      - name: Stage the browser-tested Linux site
+      - name: Stage the Linux site with Metamath C WebAssembly
         if: runner.os == 'Linux'
         run: node scripts/site.mjs
-      - name: Retain exact browser-tested site for deployment
+      - name: Retain the exact site assets for deployment
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: verified-site
           path: artifacts/site
           include-hidden-files: true
-      - name: Portable release archive runs without a compiler
+      - name: Verify complete Node 24 release archive with Metamath C WebAssembly
+        if: runner.os == 'Linux'
+        run: node scripts/package.mjs --require-c-wasm --out artifacts/release-node24
+      - name: Portable archive runs on Windows without a compiler
+        if: runner.os == 'Windows'
         run: node scripts/package.mjs
       - name: Independent C checker accepts and rejects known proofs
         run: node scripts/oracle.mjs self-test --out artifacts/ci-oracle-self-test
@@ -72,6 +86,16 @@ jobs:
         run: node scripts/oracle.mjs fixtures --manifest artifacts/ci-four-manifest.json --out artifacts/ci-oracle-databases
       - name: Full independent language boundary comparison
         run: node scripts/oracle.mjs fixtures --engine mmreference --out artifacts/ci-python-fixtures
+      - name: Retain complete Linux-built Node 24 release archive
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-node24-linux
+          path: |
+            artifacts/release-node24/moonmetamath-*-node24.zip
+            artifacts/release-node24/SHA256SUMS.txt
+            artifacts/release-node24/result.json
+          if-no-files-found: error
       - name: Preserve verification evidence
         if: always()
         uses: actions/upload-artifact@v4

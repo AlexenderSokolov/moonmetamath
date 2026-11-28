@@ -8,10 +8,12 @@ MoonBit 原生 Metamath 验证与逐步证明执行库。JSON API 面向 agent �
 | --- | --- |
 | src/core/lexer、parser、environment | 源集合、ASCII 输入、include、声明与作用域 |
 | proof_step、substitution、compressed、verifier | 普通、压缩、交互共用的证明执行与检查 |
-| session、rules、goal、export | 会话、规则、目标与导出 |
+| session、rules、goal、goal_search、export | 会话、标签精确查询、可信目标、从当前栈规划子目标及导出 |
+| repair、repair_wire、repair_search、repair_paired | 有界修复会话、隔离候选试验、证据排序、跨轮路径、批前检查点和共享计数。 [成对搜索与验收](docs/REPAIR_SEARCH.md) |
+| src/proof_budget | 代换准入和修复收费的可独立验证算术 |
 | dispatch、根 api.mbt | schema 1 协议、独立 Engine 与公共入口 |
 | bin | 文件读取、文件命令、JSONL stdio Worker、动作校验及失败上下文 |
-| web | Worker、工作台视图、保存与恢复 |
+| web | MoonBit 与 Metamath C WebAssembly 的独立 Worker、工作台视图、保存与恢复 |
 | scripts | 工具链、构建、检查、独立对照及打包 |
 | tests | 宿主和浏览器回归、固定外部样例 |
 | artifacts | 忽略的运行记录与临时复现材料 |
@@ -25,6 +27,14 @@ MoonBit 原生 Metamath 验证与逐步证明执行库。JSON API 面向 agent �
 失败步骤保持会话状态。预览复制会话与预算，完成要求最终栈恰有一项且逐 token 等于目标。保存文件包含源和动作，恢复时重新解析、验证、重放。构造和回放有独立展示状态。
 
 schema 1 旧操作保持兼容；摘要查询不返回原证明。数据库与会话属于其 Engine，调用者负责关闭会话和卸载数据库。资源参数及错误约定集中在 [API](docs/API.md) 与 [兼容性](docs/COMPATIBILITY.md)。
+
+证明修复通过 [schema 1 修复会话](docs/API.md#证明修复会话) 使用。模型或脚本提供规则标签及可选回退基线，MoonBit 负责确定性执行。文件 CLI 通过独立进程检查导出的自足证明。静态 Web 让本机文件和刚导出的证明共用同一个 C WebAssembly 检查流程，所有证明字节留在浏览器内。 [独立检查用法](docs/CLI.md#独立-c-检查) · [修复语料](examples/repair/README.md) · [程序验证](docs/PROGRAM_VERIFICATION.md)
+
+搜索模式用同一预算试两条续证路径。文件 CLI 和浏览器工作台可通过 `goal_plan` 生成候选，复用 `repair_try` 执行并通过 `repair_export` 导出。Node 评测保存模型派发、回复与 C 裁决以便恢复。 [文件和 Web 用法](docs/CLI.md#按目标生成证明候选) · [候选修复与评测架构](docs/REPAIR_SEARCH.md)
+
+`--solve` 接收输入理论与目标标签。`--goal-directed` 让 MoonBit 按可信规则结论构造子目标，显式模型模式还可请求精确标签。宿主在固定上下文中调用独立 C，并归档当前运行以供零模型重判。 [求证入口](docs/AI_EXPERIMENT.md#solve-an-arbitrary-goal-with-bounded-rule-retrieval)
+
+`scripts/moon-verify.mjs` 可对 MoonBit 模块提取调用关系、提出规约、运行隔离探针并按变更选择复验。MoonTrack 与本项目使用同一个入口。 [通用 MoonBit 验证](docs/MOON_VERIFY.md)
 
 ## 开发环境
 
@@ -45,7 +55,7 @@ node scripts/browser-check.mjs
 node scripts/package.mjs
 ```
 
-外部样例准备需要网络。独立官方 C 检查器在 Windows 使用 MSVC x86、Linux 使用 gcc；Python 用于参考检查和制品脚本。运行产品不依赖参考检查器。
+外部样例准备需要网络。原生官方 C 检查器在 Windows 使用 MSVC x86、Linux 使用 gcc。静态 Web 检查器用 Emscripten 4.0.23 编译同一套 C 源码。Python 用于参考检查和制品脚本。 [WebAssembly 构建](docs/CLI.md#独立-c-检查)
 
 run_check.sh/.ps1、run_foundation.sh/.ps1 沿用上述脚本。验收覆盖核心 JS 与 wasm-gc、宿主、固定外部样例和相关浏览器流程。发行包另检查实际解压后的 CLI 与本地文档链接。
 

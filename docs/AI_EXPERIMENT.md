@@ -136,8 +136,8 @@ node bin/ai-experiment.mjs --out artifacts/ai-2026-10-23 `
   --model gpt-6.1-sol
 ```
 
-Use `--baseline-only` to run the same fixed tasks without any model calls. There
-is deliberately no task filter, retry count, target-proof override or repair loop.
+Use `--baseline-only` to run the same fixed tasks without any model calls. This
+legacy comparison has no task filter, retry count, or target-proof override.
 The runner refuses to overwrite an existing declaration or per-route record.
 
 `declaration.json` freezes the task identifiers, categories, exact source hashes,
@@ -155,3 +155,253 @@ is a separate declared experiment, never an invisible continuation.
 The portable Node24 product archive contains the verifier and browser lab. Run this optional experiment from a source checkout, where scripts/oracle.mjs and acquired independent checker are available; it is not a compiler-free archive command. Public experiment artifacts omit raw machine-path warnings and credentials.
 
 The stated call limit counts policy subprocess invocations. The wrapper does not retry a failed transport, while internal CLI connectivity retries are opaque and bounded by the subprocess deadline. The CLI exposes completed-turn token totals, not individual backend HTTP attempts.
+
+## Opt-in native proof repair
+
+Use `--repair` for four paired conditions on the twelve cases in
+[`examples/repair/tasks.json`](../examples/repair/tasks.json). Each condition
+starts with the same frozen goal, initial prefix and intentionally failing
+first batch. The second batch can receive detailed failure evidence, select the
+native checkpoint, do both, or do neither. The original ten exercises are run
+separately from an empty stack with the archived actions from the 2026-10-24 run.
+The default repair experiment uses fixture actions to validate mechanics. It
+does not measure how much either feature helps a model decide what to do.
+
+```powershell
+node bin/ai-experiment.mjs --repair --out artifacts/repair-factorial
+node bin/ai-experiment.mjs --repair --rejudge artifacts/repair-factorial --out artifacts/repair-rejudge
+```
+
+To measure model choices, pass `--with-model --codex-js PATH --model MODEL`
+to a new repair run. It makes at most 48 model calls, one for each repair task
+and condition after the fixed first batch. The original-ten regression remains
+offline. The model receives a selected observation, including a checkpoint
+option only when offered by the core, and submits only `{base, labels}`. A
+transport error, timeout or invalid proposal is retained without a retry.
+The checked fixture answers and original source proofs stay on the host.
+
+Each task/condition directory keeps `record.json` with the native states, bounded
+observation, proposal, recorded model usage, failure and replay work. A candidate
+must match the canonical declaration prefix and fixed goal before the host runs
+the independent C checker. `candidate.mm` and the checker output are retained.
+`--rejudge` requires a matching declaration, reconstructs both batches without
+model calls, compares the resulting native state and candidate bytes, and runs
+C again. Rejudge records carry historical usage separately from current model
+calls. The default CLI and its legacy comparison keep their original behavior.
+
+## Resumable search repair factorial
+
+The next-round observation identifies each executed candidate by base and
+selection, with only the labels actually attempted and its own failure. The
+retry record reports what happened when the same rule was retried at the
+corresponding position. It does not identify different stack states as one
+proof obligation. The treatment that adds feedback still controls checkpoint
+stack detail and final-stack diagnostics.
+
+Pass `--cohort FILE` to evaluate the opt-in search operation. All four arms may
+rewind and submit multiple rounds. They independently vary enhanced feedback
+(checkpoint preview and `finish` diagnosis) and the number of proposals per
+round (one or two). Each arm receives the same ordered visible rules and fixed
+initial failure. Preflight compares what the arms will see, reconstructs the
+frozen failure, and runs the independent C checker on the intended completion.
+
+```powershell
+node bin/ai-experiment.mjs --repair --cohort FROZEN.json --out artifacts/search-offline
+node bin/ai-experiment.mjs --repair --resume artifacts/search-offline
+node bin/ai-experiment.mjs --repair --rejudge artifacts/search-offline --out artifacts/search-rejudge
+```
+
+A cohort has `schema_version: 1`, optional `repeats` (1 to 3, default 3),
+and a `tasks` array. Each task declares `id`, `bundle` (`entry` and `sources`
+with `source_id` and `text`), `source_sha256` for the entry bytes,
+`target_label`, exact `goal` tokens, optional `initial_labels`, fixed
+`first_labels` and `expected_code`. The `answer` is a known valid
+`{base, labels}` completion. Set `partition` to `diagnostic` or `holdout`
+(defaults to `diagnostic`). The offline runner submits the answer once by
+default. For a controlled multi-round test, use `offline_rounds` as an
+array of up to three candidate arrays. The one-candidate arm uses the first
+candidate in each array. Offline scores exercise mechanics and oracle wiring.
+
+For a live comparison explicitly add `--with-model --codex-js PATH` when
+starting or resuming. Search runs use `gpt-6.1-sol`, low reasoning effort,
+up to three model calls per trial, 120 seconds per call, and 240 seconds of
+cumulative model time. Candidate labels are capped at 64 in aggregate per
+batch. The core caps each trial at 1,024 executor calls, including the fixed
+prefix, failed attempts, replay, and discarded candidates. Runs alternate
+arm order and execute trials serially.
+
+`launch.json` and `declaration.json` bind the cohort, interventions, runner,
+engine, verifier executable, actual CLI entry bytes, and budgets.
+`preflight/` records each frozen context and reference C receipt. A trial
+has one directory per round with an exclusive `dispatch.json`, a
+`reply.json` containing the response before action parsing and visible
+usage, and an `execution.json` containing the native result. Journal files
+wrap their payload with its SHA-256. If a process exits after dispatch
+and before a complete reply is saved, the trial reports
+`completion_unknown`, counts one dispatch and leaves its usage unknown.
+Other trials can continue. If a reply is saved, resume rebuilds local
+state from the prior actions without resending that model request.
+When a model subprocess does not confirm exit after cancellation, the
+runner stops before any further dispatch. Resume checks that the recorded
+local worker is no longer running.
+
+The independent C adapter checks the same candidate and executable bytes
+before and after each run. The trial binds raw C stdout and stderr, the
+canonical candidate bytes, and the result. Rejudge reconstructs all local
+steps, validates archived receipts and invokes C in the new directory;
+it does not initialize a model transport. Search resume and rejudge
+require the frozen identities to match. Legacy runs retain their existing
+offline rejudge behavior. A search rejudge uses an original search run
+as its source. Its output directory cannot resume as a live experiment.
+Startup publishes the cohort and launch declaration together. A crash before
+publication leaves the requested run path free. After publication the same
+directory can be resumed. Historical rejudge requires the matching runner,
+MoonBit build and C executable referenced by the frozen declaration.
+
+`results.json` contains all trial observations, proposals, choices,
+validation outcomes and work counters. `pairs.json` records the first
+selected-move difference for the paired contrasts. `summary.json` and
+`report.md` summarize trials and known usage. The live report records
+repeatable pair wins and reversals by theorem and by diagnostic or holdout
+partition. The report distinguishes known totals from unavailable
+measurements.
+
+## Solve an arbitrary goal with bounded rule retrieval
+
+```sh
+node bin/ai-experiment.mjs --solve path/to/input.mm --theorem LABEL --out NEW_DIR
+node bin/ai-experiment.mjs --solve path/to/input.mm --theorem LABEL --out NEW_DIR --with-model --codex-js CLI_JS
+node bin/ai-experiment.mjs --solve path/to/input.mm --theorem LABEL --out NEW_DIR --goal-directed
+node bin/ai-experiment.mjs --solve --resume RUN --with-model --codex-js CLI_JS
+node bin/ai-experiment.mjs --solve --rejudge RUN --out NEW_REJUDGE_DIR
+```
+
+The solve entry starts with the selected goal and an empty stack. It needs no
+pre-supplied proof or expected action. Each round queries the trusted context
+for active hypotheses, matches to the goal, current stack and failed premises,
+and bounded fallback pages. The proposal allowlist contains at most 96 rules
+and 48 KiB of projected rule data. Round receipts record the query windows,
+selected labels, termination and the independent C result. Without the model
+flag it attempts a deterministic exact-conclusion match with visible hypotheses.
+The model mode uses three proposals under the existing time and action budgets.
+
+The locked `nf/luk-2` example has 1,432 visible rules. Its two-label candidate
+passed independent C both with the direct strategy and with a real model call.
+
+`--goal-directed` enables the native planner. It matches visible conclusions
+against the goal, plans mandatory premises in order, and considers the
+current stack and its available checkpoint. A `--with-model` run receives
+bounded instantiated premise hints under the paired policy. It can spend a
+call to request up to eight exact rule labels. A returned label becomes
+available for submission when its rule appears in the next observation.
+The window prioritizes exact labels from retained failure witnesses, so
+retesting the visible rule does not depend on a substring hit. Omitted active
+hypotheses and unavailable requests are recorded per round.
+
+Fresh solve runs archive the frozen input, protocol, engine and C executable.
+Resume reuses saved replies and runs any outstanding local work. A dispatch
+with an unknown completion consumes the call and is not repeated. Rejudge
+uses the archived version and makes zero additional model calls.
+
+## Paired search from an empty stack
+
+```sh
+node bin/ai-experiment.mjs --solve FILE --theorem LABEL --out NEW_DIR --with-model --codex-js CLI_JS --paired --selection evidence --paths 2
+node scripts/paired-cohort.mjs --out NEW_FROZEN_DIR
+node scripts/paired-diagnostics.mjs collect DIAGNOSTIC_RUN NEW_FROZEN_DIR/diagnostic.json CLI_JS
+node scripts/paired-diagnostics.mjs judge DIAGNOSTIC_RUN NEW_FROZEN_DIR/diagnostic.json
+node bin/ai-experiment.mjs --solve-cohort --cohort NEW_FROZEN_DIR/cohort.json --out NEW_RUN --with-model --codex-js CLI_JS
+node bin/ai-experiment.mjs --solve-cohort --resume NEW_RUN --with-model --codex-js CLI_JS
+node bin/ai-experiment.mjs --solve-cohort --rejudge NEW_RUN --out NEW_REJUDGE_DIR
+node bin/ai-experiment.mjs --proof-dependencies FILE --theorem LABEL --out NEW_GRAPH_DIR
+```
+
+The diagnostic captures the original optional-array policy, an explicit pair
+request with that schema, and the required two-slot policy on identical starting
+states. Its judge executes the raw proposals using the paired search contract.
+The factorial uses the required two-slot policy in all four arms and varies
+evidence ranking and the number of paths retained. Each repetition shares the
+first reply among the four arms. Its usage is charged in each trial's budget,
+and the dispatch is counted once. Subsequent replies follow each arm's own
+state. `--with-model` explicitly enables model requests.
+
+An individual live paired `--solve` can opt in to `--recover-overlap`. When two
+valid proposals use the same native baseline and one sequence is a prefix of
+the other, the solver submits the longer sequence, or the first for a tie. It
+records the original slot indices and baseline under `recovery` in
+`execution.json`. The raw reply, usage, original action limit, native budget and
+independent C requirement still apply. New solve archives include the recovery
+contract in `launch.json`. Factorial runs use their strict paired contract.
+
+The offline graph command runs the expanded proof through the public
+construction path and independent C. `graph.json` records stack producer and
+consumer positions, and the first diagnostic after each of up to eight isolated
+action removals.
+
+## Qualify goal guidance, evidence ranking and path retention
+
+```sh
+node scripts/guided-cohorts.mjs freeze NEW_GOALS
+node scripts/guided-cohorts.mjs check DEVELOPMENT_CHECK NEW_GOALS/development.json
+node scripts/guided-cohorts.mjs check HOLDOUT_CHECK NEW_GOALS/holdout.json
+node scripts/paired-witness-cohort.mjs --from HISTORICAL_REPAIR_COHORT --out NEW_WITNESSES
+node scripts/paired-witness-cohort.mjs --controls --out NEW_CONTROLS
+node scripts/guided-cohorts.mjs witness-window WINDOW_CHECK ARCHIVED_WITNESS_PILOT
+```
+
+The `hol/beta` control introduces a native stack-underflow witness for `kl`.
+The two frozen candidates advance independently. Progress ranking selects
+`hal`. Evidence ranking selects the candidate that resolves the same `kl`
+obligation. The latter candidate also survives when progress ranking retains
+two paths. Extending that path produces a candidate that independent C accepts.
+The control records both candidate attempts, the selection, and the C results.
+The window check replays the six frozen seeds and checks whether each rule
+named by the failing witness can be submitted. It compares the archived
+observation to current retrieval without a model request.
+
+Start model qualification after the engineering acceptance checks pass.
+
+```sh
+node bin/ai-experiment.mjs --solve-cohort --cohort NEW_GOALS/holdout.json --out GUIDED_PILOT --with-model --codex-js CLI_JS
+node bin/ai-experiment.mjs --solve-cohort --cohort NEW_WITNESSES/witness-pilot.json --out WITNESS_PILOT --with-model --codex-js CLI_JS
+node bin/ai-experiment.mjs --solve-cohort --cohort NEW_WITNESSES/witness-factorial.json --out FORMAL --with-model --codex-js CLI_JS --guided-gate GUIDED_PILOT --witness-gate WITNESS_PILOT
+```
+
+The goal-guidance pilot uses eight frozen empty-stack goals and bills up to
+48 calls across two strategies. Exact rule requests consume a model call and
+keep the same native proof round open. The witness pilot replays each of six
+frozen failure seeds using the native executor. Its four arms share the first
+reply and can bill up to 30 calls in total. The formal model run checks both
+completed pilot receipts and their engine and C identities before dispatch.
+Each run records C outcomes, first executed and selected move differences,
+evidence comparisons, path use, and per-trial and deduplicated usage.
+
+A cohort can set `witness_policy: "focused-v1"` to diagnose same-obligation
+repair. The seed uses a rule needed by an independently checked mathematical
+continuation. The first observation designates the failed rule and parent path.
+The first slot explores a different rule, and the second prepares the operands
+and attempts the designated rule. Later calls can continue either retained
+path. The two selectors see the same first reply in the same slot order.
+
+The report distinguishes naming the designated rule, reaching it in the native
+execution prefix, and obtaining comparable evidence. Distinct secondary-base
+use excludes aliases of a primary checkpoint. The formal run checks the
+focused policy, host policy files, model identity, and disjoint pilot and formal
+theorem labels before using the pilot receipt. The independent C checker
+decides completion.
+
+For a harder HOL/NF cohort, `node scripts/paired-witness-cohort.mjs
+--harder-foundations --out NEW_DIR` runs the offline selection and independent
+C preflight. The `foundations-24` rule profile retains up to 24 early assertions
+of the goal type and 24 early assertions of other types, in declaration order,
+as the search window advances. It uses visible declarations without reading
+reference proofs. All arms use the same profile and the same 96-rule and 48 KiB
+limits. The launch binds the profile with the cohort. Model prompts, call
+limits, and action and execution budgets are the same as the focused formal
+run with the default window. The archived profile is part of a replay input.
+
+New `--repair` runs archive their frozen task bundles, Node modules, MoonBit
+engine and C executable when the launch is published. The same archive drives
+`--repair --resume` and `--repair --rejudge`. A dispatched trial with a missing
+reply is recorded as `completion_unknown`. Rejudging uses the archived proof
+actions and selected candidate bytes and records zero new model dispatches.

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "status": "reviewed",
+  "contracts": [
+    {
+      "id": "inclusive-token-budget",
+      "symbol": "src/proof_budget/append.mbt#can_append_tokens",
+      "rely": "The used count is in [0, limit] and the additional count is nonnegative.",
+      "guarantee": "A request at the exact limit is admitted. A request beyond the limit is rejected.",
+      "evidence": [{ "file": "src/proof_budget/append.mbt", "line": 2, "end_line": 15 }],
+      "probes": [
+        { "args": ["1", "2", "3"], "expected": "true" },
+        { "args": ["1", "3", "3"], "expected": "false" }
+      ],
+      "tests": [],
+      "proof": {
+        "package_dir": "src/proof_budget",
+        "obligations": ["can_append_tokens'vc"]
+      }
+    }
+  ]
+}

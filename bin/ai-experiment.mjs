@@ -185,6 +185,22 @@ export async function runExperiment({out,policy,baselineOnly=false,onProgress=()
 
 async function main(){
   const args=process.argv.slice(2),options={};
+  if(args[0]==='--solve'){
+    const {solveMain}=await import('./proof-solve.mjs');
+    return solveMain(args.slice(1));
+  }
+  if(args[0]==='--solve-cohort'){
+    const {pairedExperimentMain}=await import('./paired-experiment.mjs');
+    return pairedExperimentMain(args.slice(1));
+  }
+  if(args[0]==='--proof-dependencies'){
+    const {proofDependenciesMain}=await import('../scripts/proof-dependencies.mjs');
+    return proofDependenciesMain(args.slice(1));
+  }
+  if(args.includes('--repair')){
+    const {repairMain}=await import('./repair-experiment.mjs');
+    return repairMain(args.filter(arg=>arg!=='--repair'));
+  }
   for(let i=0;i<args.length;i++){
     if(args[i]==='--baseline-only'){options.baselineOnly=true;continue;}
     if(!['--out','--codex-js','--model'].includes(args[i])||!args[i+1]||args[i+1].startsWith('--'))throw new Error('Usage: node bin/ai-experiment.mjs --out NEW_DIRECTORY --codex-js CLI_JS [--model MODEL] [--baseline-only]');
