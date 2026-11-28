@@ -5,7 +5,8 @@ export const packageDocs = [
   'README.md', 'PROJECT.md', 'PROGRESS.md', 'REFERENCES.md', 'CHANGELOG.md',
   'docs/API.md', 'docs/CLI.md', 'docs/COMPATIBILITY.md', 'docs/THIRD_PARTY.md',
   'docs/PERFORMANCE.md', 'docs/LARGE_WORKBENCH.md', 'docs/AI_EXPERIMENT.md',
-  'docs/AI_RESULTS_2026-10-24.md', 'docs/SCENARIOS.md', 'notes/PROJECT_REUSE.md',
+  'docs/AI_RESULTS_2026-10-24.md', 'docs/SCENARIOS.md', 'docs/PROGRAM_VERIFICATION.md', 'docs/MOON_VERIFY.md', 'docs/REPAIR_SEARCH.md',
+  'notes/PROJECT_REUSE.md',
 ];
 
 // Product entry points must remain usable in the extracted portable archive.

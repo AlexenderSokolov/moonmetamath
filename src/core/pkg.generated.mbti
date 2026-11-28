@@ -105,6 +105,8 @@ pub(all) struct MMExport {
   source_ids : Array[String]
 }
 
+type MMRepair
+
 pub(all) struct MMReport {
   outcome : String
   complete : Bool

@@ -154,6 +154,7 @@ fn event_retention_budget(
 fn execute_op(
   session : MMSession,
   op : ProofOp,
+  witness? : (Json) -> Unit,
 ) -> Result[MMStepEvent, MMError] {
   let target = session.db.statements[session.target_index]
   if session.state != "open" {
@@ -258,6 +259,14 @@ fn execute_op(
         let count = decl.hypotheses.length()
         let base = session.stack.length() - count
         if base < 0 {
+          if witness is Some(record) {
+            record(
+              jobject([
+                ("required_stack_depth", jnumber(count)),
+                ("actual_stack_depth", jnumber(session.stack.length())),
+              ]),
+            )
+          }
           return Err(
             proof_error(
               target,
@@ -275,6 +284,20 @@ fn execute_op(
           if hyp.kind == "$f" {
             let entry = session.stack[base + i]
             if entry.is_empty() || entry[0] != hyp.expression[0] {
+              if witness is Some(record) {
+                record(
+                  repair_mismatch(
+                    hyp.label,
+                    base + i,
+                    [hyp.expression[0]],
+                    if entry.is_empty() {
+                      []
+                    } else {
+                      [entry[0]]
+                    },
+                  ),
+                )
+              }
               return Err(
                 proof_error(
                   target,
@@ -302,6 +325,16 @@ fn execute_op(
               Err(err) => return Err(err)
             }
             if session.stack[base + i] != expected {
+              if witness is Some(record) {
+                record(
+                  repair_mismatch(
+                    hyp.label,
+                    base + i,
+                    expected,
+                    session.stack[base + i],
+                  ),
+                )
+              }
               return Err(
                 proof_error(
                   target,
@@ -336,6 +369,24 @@ fn execute_op(
           for x in left_vars {
             for y in right_vars {
               if x == y || !has_disjoint(target.active_disjoint, x, y) {
+                if witness is Some(record) {
+                  record(
+                    jobject([
+                      ("expected", repair_tokens([pair.0, pair.1])),
+                      ("actual", repair_tokens([x, y])),
+                      (
+                        "reason",
+                        jstring(
+                          if x == y {
+                            "same_variable"
+                          } else {
+                            "missing_active_disjoint_pair"
+                          },
+                        ),
+                      ),
+                    ]),
+                  )
+                }
                 return Err(
                   proof_error(
                     target,

@@ -22,6 +22,33 @@ pub(all) struct MMRulePage {
 }
 
 ///|
+fn describe_rule(db : MMDatabase, decl : MMDecl) -> MMRule {
+  let assertion = decl.kind == "$a" || decl.kind == "$p"
+  let hypotheses : Array[MMRuleHypothesis] = []
+  if assertion {
+    for label in decl.hypotheses {
+      let hyp = db.statements[db.labels[label]]
+      hypotheses.push({
+        label: hyp.label,
+        kind: hyp.kind,
+        expression: hyp.expression.copy(),
+      })
+    }
+  }
+  {
+    label: decl.label,
+    kind: decl.kind,
+    conclusion: decl.expression.copy(),
+    mandatory_hypotheses: hypotheses,
+    disjoint: if assertion {
+      decl.disjoint.copy()
+    } else {
+      []
+    },
+  }
+}
+
+///|
 /// Discover only labels accepted by the same trust/context checks as proof steps.
 pub fn search_rules(
   db : MMDatabase,
@@ -66,29 +93,7 @@ pub fn search_rules(
       continue
     }
     if total >= offset && rules.length() < limit {
-      let hypotheses : Array[MMRuleHypothesis] = []
-      // Hypotheses themselves push directly and have no mandatory stack inputs.
-      if decl.kind == "$a" || decl.kind == "$p" {
-        for label in decl.hypotheses {
-          let hyp = db.statements[db.labels[label]]
-          hypotheses.push({
-            label: hyp.label,
-            kind: hyp.kind,
-            expression: hyp.expression.copy(),
-          })
-        }
-      }
-      rules.push({
-        label: decl.label,
-        kind: decl.kind,
-        conclusion: decl.expression.copy(),
-        mandatory_hypotheses: hypotheses,
-        disjoint: if decl.kind == "$a" || decl.kind == "$p" {
-          decl.disjoint.copy()
-        } else {
-          []
-        },
-      })
+      rules.push(describe_rule(db, decl))
     }
     total = total + 1
   }

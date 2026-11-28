@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "description": "Accepted actions from the published 2026-10-24 repair-free run. Offline regression only.",
+  "tasks": [
+    {
+      "id": "01-direct",
+      "source_sha256": "b513d4c81287cd005af52b320da8dea569d8f1f4330301b29d55d36db06a254b",
+      "labels": [
+        "true"
+      ]
+    },
+    {
+      "id": "02-substitution",
+      "source_sha256": "80e181f97f348db769bee6eff759f5df0d33f5c67bf9da35536d74472af1b6b8",
+      "labels": [
+        "wps",
+        "id"
+      ]
+    },
+    {
+      "id": "03-compound",
+      "source_sha256": "567376f4251a237c5a740d7b8ba41bebf8dbd052897ed75046fa238c81f9449d",
+      "labels": [
+        "wph",
+        "wps",
+        "wi",
+        "id"
+      ]
+    },
+    {
+      "id": "04-hypothesis",
+      "source_sha256": "7d6f942b73c937cd9fb2dd3e43f860d47cc2c02e06f24fc2df3ff4dc2a5a0f79",
+      "labels": [
+        "assumption"
+      ]
+    },
+    {
+      "id": "05-modus-ponens",
+      "source_sha256": "f9a225d7f4485018629d7b10ccce77e3a9c57b61fefbcd914a134e7d1cddfb76",
+      "labels": [
+        "wph",
+        "wps",
+        "given-a",
+        "given-ab",
+        "mp"
+      ]
+    },
+    {
+      "id": "06-chain",
+      "source_sha256": "99e27c19f59ca5403fe54d1abe4b69cfcd0b696b3a327eaad224083a80e37f45",
+      "labels": [
+        "seed",
+        "step-ab",
+        "step-bc"
+      ]
+    },
+    {
+      "id": "07-nested",
+      "source_sha256": "fa53264cd57955f0c0a088cf9b9aa4ef24961e014a7040a6b7bb0d84708778cb",
+      "labels": [
+        "wph",
+        "wps",
+        "wi",
+        "wch",
+        "k"
+      ]
+    },
+    {
+      "id": "08-swap",
+      "source_sha256": "863707f75257a3b1b99daf904f86625d425a2df765bf7ce436d80d637626cf44",
+      "labels": [
+        "wph",
+        "wps",
+        "given",
+        "swap"
+      ]
+    },
+    {
+      "id": "09-identity",
+      "source_sha256": "092963984f353b85276f589cb5700ca34db534a0605d3396bfc340b39051b128",
+      "labels": [
+        "wph",
+        "wph",
+        "wph",
+        "wi",
+        "wi",
+        "wph",
+        "wph",
+        "wi",
+        "wph",
+        "wph",
+        "k",
+        "wph",
+        "wph",
+        "wph",
+        "wi",
+        "wph",
+        "wi",
+        "wi",
+        "wph",
+        "wph",
+        "wph",
+        "wi",
+        "wi",
+        "wph",
+        "wph",
+        "wi",
+        "wi",
+        "wph",
+        "wph",
+        "wph",
+        "wi",
+        "k",
+        "wph",
+        "wph",
+        "wph",
+        "wi",
+        "wph",
+        "s",
+        "mp",
+        "mp"
+      ]
+    },
+    {
+      "id": "10-composition",
+      "source_sha256": "0a5b42b55d12ff7de6e3d5eb1976376ea038e666f9f6699383d9676ef09fa2c3",
+      "labels": [
+        "wph",
+        "wps",
+        "wch",
+        "given-left",
+        "given-right",
+        "compose"
+      ]
+    }
+  ]
+}

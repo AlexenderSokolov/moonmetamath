@@ -13,7 +13,11 @@ fn bounded_substitute(
   for token in expr {
     match subst.get(token) {
       Some(replacement) => {
-        if replacement.length() > limit - result.length() {
+        if !@proof_budget.can_append_tokens(
+            result.length(),
+            replacement.length(),
+            limit,
+          ) {
           return Err(
             proof_error(
               target, "ResourceLimit", "Expression token limit exceeded",
@@ -25,7 +29,7 @@ fn bounded_substitute(
         }
       }
       None => {
-        if result.length() >= limit {
+        if !@proof_budget.can_append_tokens(result.length(), 1, limit) {
           return Err(
             proof_error(
               target, "ResourceLimit", "Expression token limit exceeded",

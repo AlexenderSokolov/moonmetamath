@@ -103,6 +103,14 @@ pub fn start_proof(
 
 ///|
 pub fn inspect_session(session : MMSession) -> MMSessionView {
+  inspect_session_with_stack(session, session.stack.map(expr => expr.copy()))
+}
+
+///|
+fn inspect_session_with_stack(
+  session : MMSession,
+  stack : Array[Array[String]],
+) -> MMSessionView {
   let target = session.db.statements[session.target_index]
   let hypotheses : Array[(String, Array[String])] = []
   for label in target.active_hypotheses {
@@ -116,7 +124,7 @@ pub fn inspect_session(session : MMSession) -> MMSessionView {
     state: session.state,
     mode: session.mode,
     successful_step_count: session.events.length(),
-    stack: session.stack.map(expr => expr.copy()),
+    stack,
   }
 }
 
@@ -124,6 +132,15 @@ pub fn inspect_session(session : MMSession) -> MMSessionView {
 pub fn apply_label(
   session : MMSession,
   label : String,
+) -> Result[MMStepEvent, MMError] {
+  apply_label_with_witness(session, label)
+}
+
+///|
+fn apply_label_with_witness(
+  session : MMSession,
+  label : String,
+  witness? : (Json) -> Unit,
 ) -> Result[MMStepEvent, MMError] {
   if session.mode != "construct" {
     return Err(
@@ -134,7 +151,7 @@ pub fn apply_label(
       ),
     )
   }
-  match execute_op(session, ApplyLabel(label)) {
+  match execute_op(session, ApplyLabel(label), witness?) {
     Ok(event) => {
       session.labels.push(label)
       Ok(event)
@@ -149,7 +166,16 @@ pub fn preview_label(
   session : MMSession,
   label : String,
 ) -> Result[(MMStepEvent, MMSessionView), MMError] {
-  let copy : MMSession = {
+  let copy = copy_session(session)
+  match apply_label(copy, label) {
+    Ok(event) => Ok((event, inspect_session(copy)))
+    Err(err) => Err(err)
+  }
+}
+
+///|
+fn copy_session(session : MMSession) -> MMSession {
+  {
     db: session.db,
     target_index: session.target_index,
     limits: session.limits,
@@ -162,10 +188,6 @@ pub fn preview_label(
     operations: session.operations,
     retained_tokens: session.retained_tokens,
   }
-  match apply_label(copy, label) {
-    Ok(event) => Ok((event, inspect_session(copy)))
-    Err(err) => Err(err)
-  }
 }
 
 ///|
@@ -173,6 +195,39 @@ pub fn rewind(
   session : MMSession,
   successful_step_count : Int32,
 ) -> Result[MMSessionView, MMError] {
+  match rewind_prefix(session, successful_step_count) {
+    Ok(_) => Ok(inspect_session(session))
+    Err(err) => Err(err)
+  }
+}
+
+///|
+fn rewind_prefix(
+  session : MMSession,
+  successful_step_count : Int,
+  before_step? : () -> Unit,
+) -> Result[Unit, MMError] {
+  let replay = match
+    replay_prefix(session, successful_step_count, before_step?) {
+    Ok(replay) => replay
+    Err(err) => return Err(err)
+  }
+  session.state = replay.state
+  session.stack = replay.stack
+  session.saved = replay.saved
+  session.events = replay.events
+  session.labels = replay.labels
+  session.operations = replay.operations
+  session.retained_tokens = replay.retained_tokens
+  Ok(())
+}
+
+///|
+fn replay_prefix(
+  session : MMSession,
+  successful_step_count : Int,
+  before_step? : () -> Unit,
+) -> Result[MMSession, MMError] {
   let target = session.db.statements[session.target_index]
   if session.mode != "construct" {
     return Err(proof_error(target, "ReadOnlyReplay", "Replay is read-only"))
@@ -192,23 +247,19 @@ pub fn rewind(
     "construct",
   )
   for i = 0; i < successful_step_count; i = i + 1 {
+    if before_step is Some(count) {
+      count()
+    }
     match apply_label(replay, session.labels[i]) {
       Ok(_) => ()
       Err(err) => return Err(err)
     }
   }
-  session.state = replay.state
-  session.stack = replay.stack
-  session.saved = replay.saved
-  session.events = replay.events
-  session.labels = replay.labels
-  session.operations = replay.operations
-  session.retained_tokens = replay.retained_tokens
-  Ok(inspect_session(session))
+  Ok(replay)
 }
 
 ///|
-pub fn finish(session : MMSession) -> Result[MMSessionView, MMError] {
+fn check_final_stack(session : MMSession) -> Result[Unit, MMError] {
   let target = session.db.statements[session.target_index]
   if session.stack.is_empty() {
     return Err(
@@ -229,8 +280,18 @@ pub fn finish(session : MMSession) -> Result[MMSessionView, MMError] {
       ),
     )
   }
-  session.state = "complete"
-  Ok(inspect_session(session))
+  Ok(())
+}
+
+///|
+pub fn finish(session : MMSession) -> Result[MMSessionView, MMError] {
+  match check_final_stack(session) {
+    Ok(_) => {
+      session.state = "complete"
+      Ok(inspect_session(session))
+    }
+    Err(err) => Err(err)
+  }
 }
 
 ///|

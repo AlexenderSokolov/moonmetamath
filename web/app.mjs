@@ -1,11 +1,14 @@
 import { readTheorems } from './theorems.mjs';
 import { createNotebook, restoreNotebook } from './notebook.mjs';
+import { advanceRepairHistory, renderRepair, renderRepairBase, renderRepairSettings, startRepairHistory } from './repair.mjs';
+import { recoverOverlappingCandidates } from './repair-candidates.mjs';
+import { registerCCheckExport } from './c-check.mjs';
 
 const $ = (id) => document.getElementById(id);
 const state = {
   worker: null, candidate: null, serial: 0, busy: false, epoch: 0, taskId: 0,
   db: null, bundle: null, uploaded: [], theorems: [], theoremOffset: 0, theoremMatches: 0, target: null,
-  session: null, view: null, events: [], mode: 'construct', replay: null, position: 0,
+  session: null, view: null, events: [], repair: null, mode: 'construct', replay: null, position: 0,
   rules: [], rule: null, ruleOffset: 0, ruleTotal: 0, hasLocalSave: false,
 };
 const LOCAL_SAVE_KEY = 'moonmetamath-work-schema1';
@@ -13,7 +16,7 @@ const LOCAL_SAVE_LIMIT = 2 * 1024 * 1024;
 const FILE_SAVE_LIMIT = 128 * 1024 * 1024;
 const RULE_PAGE_SIZE = 20;
 const THEOREM_PAGE_SIZE = 100;
-const BUDGETED_OPERATIONS = new Set(['load', 'verify', 'start', 'replay', 'create_goal']);
+const BUDGETED_OPERATIONS = new Set(['load', 'verify', 'start', 'repair_start', 'replay', 'create_goal']);
 const statusText = { verified: '已验证', not_checked: '未检查', invalid: '无效', incomplete: '未完成', valid: '验证通过', unsupported: '不支持', resource_limit: '达到资源限制', cancelled: '已取消' };
 const expression = (tokens) => Array.isArray(tokens) ? tokens.join(' ') : '';
 
@@ -77,6 +80,7 @@ function invalidateWorker(error) {
   state.epoch += 1;
   state.db = null;
   state.session = null;
+  state.repair = null;
   renderControls();
 }
 
@@ -120,7 +124,8 @@ function renderControls() {
   const busy = state.busy;
   const active = !!state.db && !!state.target;
   const construct = active && state.mode === 'construct' && !!state.session;
-  const open = construct && state.view?.state !== 'complete';
+  const repair = state.mode === 'construct' ? state.repair?.data : null;
+  const open = construct && !repair && state.view?.state !== 'complete';
   for (const id of ['load-builtin', 'builtin', 'files', 'construct-tab', 'replay-tab', 'operation-budget']) $(id).disabled = busy;
   $('load-upload').disabled = busy || !state.uploaded.length;
   $('entry').disabled = busy || !state.uploaded.length;
@@ -129,12 +134,13 @@ function renderControls() {
   $('theorems-prev').disabled = busy || !state.db || state.theoremOffset === 0;
   $('theorems-next').disabled = busy || !state.db || state.theoremOffset + THEOREM_PAGE_SIZE >= state.theoremMatches;
   $('cancel').disabled = !busy;
-  $('restart').disabled = busy || !active;
+  $('restart').disabled = busy || !active || !!repair;
   $('apply').disabled = $('label').disabled = busy || !open;
   $('finish').disabled = busy || !open;
-  $('rewind').disabled = busy || !construct || !state.events.length;
+  $('rewind').disabled = busy || !construct || !!repair || !state.events.length;
   $('run-replay').disabled = busy || !active;
-  $('export').disabled = busy || !construct || state.view?.state !== 'complete';
+  $('export').disabled = busy || !construct ||
+    (repair ? repair.state !== 'candidate' : state.view?.state !== 'complete');
   $('export-label').disabled = busy || state.mode !== 'construct';
   for (const id of ['new-goal-label', 'new-goal-expression', 'create-goal']) $(id).disabled = busy || !active;
   for (const id of ['rule-query', 'rule-typecode', 'find-rules']) $(id).disabled = busy || !active;
@@ -145,7 +151,11 @@ function renderControls() {
   $('import-work').disabled = busy;
   $('import-work').parentElement.classList.toggle('disabled', busy);
   $('restore-last').disabled = busy || !state.hasLocalSave;
-  $('step-count').textContent = `${state.mode === 'replay' ? (state.replay ? state.position : 0) : state.view?.successful_step_count || 0} 步已确认`;
+  const steps = state.mode === 'replay'
+    ? (state.replay ? state.position : 0) : (repair?.view || state.view)?.successful_step_count || 0;
+  $('step-count').textContent = `${steps} 步已确认`;
+  $('proof-grid').hidden = !!repair;
+  renderRepair(state.repair?.data, busy || !construct, state.repair);
   for (const node of document.querySelectorAll('.theorem-item')) node.disabled = busy || !state.db;
   for (const node of document.querySelectorAll('.hypothesis')) node.disabled = busy || !open;
   for (const node of document.querySelectorAll('.rule-item')) node.disabled = busy || !active;
@@ -289,7 +299,17 @@ function renderView(view = state.view, events = state.events) {
     $('event').append(element('div', 'detail-label', '得到表达式'), element('div', 'math', expression(event.result)));
   }
   $('history').replaceChildren(...events.map((event) => element('li', '', event.label)));
-  $('export-hint').textContent = state.mode === 'replay' ? '回放只用于查看原证明；导出需要完成一个手动构造会话。' : view?.state === 'complete' ? '核心已确认构造完成。导出包含合法前缀与新标签；独立检查可在 CLI 运行。' : '手动构造完成并通过检查后，可导出自足 .mm 文件。';
+  if (state.mode === 'replay') {
+    $('export-hint').textContent = '可从完成的构造或修复会话导出证明。';
+  } else if (state.repair) {
+    $('export-hint').textContent = state.repair.data.state === 'candidate'
+      ? '原生候选已完成。导出可供独立 Metamath 检查。'
+      : '修复得到原生候选后，可导出自足 .mm 文件。';
+  } else {
+    $('export-hint').textContent = view?.state === 'complete'
+      ? '核心已确认构造完成。导出包含合法前缀与新标签；独立检查可在 CLI 运行。'
+      : '手动构造完成并通过检查后，可导出自足 .mm 文件。';
+  }
   renderControls();
 }
 
@@ -318,8 +338,9 @@ function requireCurrent(epoch, client) {
   if (epoch !== state.epoch || !client.alive) throw new Error('任务已取消。');
 }
 
-async function release(client, session, database = null) {
+async function release(client, session, database = null, repair = null) {
   if (!client?.alive) return;
+  if (repair) await requestClient(client, 'repair_close', { repair_id: repair });
   if (session) await requestClient(client, 'close_session', { session_id: session });
   if (database && client.alive) await requestClient(client, 'unload_database', { database_id: database });
 }
@@ -342,6 +363,7 @@ async function prepareTarget(client, database, theorem, epoch) {
 function commitTarget(theorem, prepared) {
   state.target = theorem;
   state.session = prepared?.session || null;
+  state.repair = null;
   state.view = prepared?.view || null;
   state.events = [];
   state.replay = null;
@@ -361,10 +383,11 @@ function commitTarget(theorem, prepared) {
 
 async function selectTarget(theorem) {
   const epoch = state.epoch, client = state.worker, previous = state.session;
+  const previousRepair = state.repair?.data.repair_id;
   const prepared = await prepareTarget(client, state.db, theorem, epoch);
   requireCurrent(epoch, client);
   commitTarget(theorem, prepared);
-  await release(client, previous);
+  await release(client, previous, null, previousRepair);
 }
 
 async function loadBundle(bundle) {
@@ -413,7 +436,7 @@ async function loadBuiltin() {
 }
 
 function apply(label) {
-  if (!label.trim() || state.busy || !state.session || state.mode !== 'construct') return;
+  if (!label.trim() || state.busy || !state.session || state.repair || state.mode !== 'construct') return;
   return task(`检查标签 ${label.trim()}…`, async () => {
     const response = await request('apply_label', { session_id: state.session, label: label.trim() });
     state.view = response.data.view;
@@ -427,7 +450,8 @@ function apply(label) {
 }
 
 function download(text, filename, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
   const link = element('a');
   link.href = url;
   link.download = filename;
@@ -435,6 +459,7 @@ function download(text, filename, type) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return blob;
 }
 
 function inspectLocalSave() {
@@ -468,6 +493,7 @@ async function restoreWork(document, epoch) {
     state.bundle = restored.bundle;
     state.db = restored.database_id;
     state.session = restored.session_id;
+    state.repair = null;
     state.view = restored.view;
     state.events = restored.events;
     state.theorems = restored.theorems;
@@ -509,6 +535,7 @@ function setMode(mode) {
 
 function renderCurrentView() {
   if (state.mode === 'replay' && state.replay) renderReplay();
+  else if (state.mode === 'construct' && state.repair) renderView(state.repair.data.view, []);
   else renderView(state.mode === 'replay' && state.view ? { ...state.view, stack: [], successful_step_count: 0 } : state.view, state.mode === 'replay' ? [] : state.events);
 }
 
@@ -599,6 +626,7 @@ $('new-goal-form').addEventListener('submit', (event) => {
     const goalText = $('new-goal-expression').value.trim();
     if (!new_label || !goalText) throw new Error('请填写新目标标签和目标表达式。');
     const client = state.worker, previousSession = state.session, previousDatabase = state.db;
+    const previousRepair = state.repair?.data.repair_id;
     let created = null, prepared = null, committed = false;
     try {
       const response = await requestClient(client, 'create_goal', { database_id: previousDatabase, context_label: state.target.label, new_label, goal: goalText.split(/\s+/), include_report: true });
@@ -628,7 +656,7 @@ $('new-goal-form').addEventListener('submit', (event) => {
       $('database-info').textContent = `${created.entry} · 继承上下文的新目标`;
       renderReport({ data: report, outcome: report.outcome, diagnostics: report.diagnostics });
       setMode('construct');
-      await release(client, previousSession, previousDatabase);
+      await release(client, previousSession, previousDatabase, previousRepair);
       notice(`已创建 ${created.target_label}，继承活动假设及 $d 约束。目标当前未完成。`, true);
     } finally {
       if (created && !committed) await release(client, prepared?.session, created.database_id);
@@ -636,8 +664,10 @@ $('new-goal-form').addEventListener('submit', (event) => {
   });
 });
 $('save-work').addEventListener('click', () => task('保存源文件与当前动作前缀…', async (epoch) => {
+  const labels = state.repair?.labels || state.events.map(event => event.label);
   const saved = await createNotebook({ bundle: state.bundle, target_label: state.target.label,
-    actions: state.events.map((event) => ({ operation: 'apply_label', label: event.label })), completed: state.view.state === 'complete' });
+    actions: labels.map(label => ({ operation: 'apply_label', label })),
+    completed: state.repair ? state.repair.data.state === 'candidate' : state.view.state === 'complete' });
   if (epoch !== state.epoch) return;
   const text = JSON.stringify(saved);
   download(text, `${state.target.label}-work.json`, 'application/json');
@@ -689,11 +719,88 @@ $('finish').addEventListener('click', () => task('检查最终栈与目标是否
   renderCurrentView();
   notice('构造完成：最终栈与目标一致。现在可以下载普通 .mm 证明。', true);
 }));
+$('repair-mode').addEventListener('change', renderRepairSettings);
+for (const index of [1, 2]) {
+  $(`repair-path-${index}`).addEventListener('change', () => renderRepairBase(state.repair?.data, index));
+}
+function fillRepairCandidates(candidates) {
+  for (const [index, slot] of [1, 2].entries()) {
+    const candidate = candidates[index];
+    if (candidate?.path_id) $(`repair-path-${slot}`).value = candidate.path_id;
+    renderRepairBase(state.repair.data, slot);
+    $(`repair-base-${slot}`).value = candidate?.base ?? 'current';
+    $(`repair-labels-${slot}`).value = candidate?.labels.join(' ') ?? '';
+  }
+}
+
+async function startRepair() {
+  const labels = state.events.map(event => event.label);
+  const mode = $('repair-mode').value;
+  const response = await request('repair_start', {
+    mode, database_id: state.db, target_label: state.target.label, initial_labels: labels,
+    ...(mode === 'paired_search' ? {
+      selection: $('repair-selection').value, path_limit: Number($('repair-path-limit').value),
+    } : {}),
+  });
+  state.repair = startRepairHistory(response.data, labels);
+  $('repair-overlap').checked = false;
+  fillRepairCandidates([]);
+  clearPreview();
+  renderCurrentView();
+}
+
+$('repair-start').addEventListener('click', () => task('创建修复会话…', startRepair));
+$('repair-plan').addEventListener('click', () => task('从当前目标生成证明候选…', async () => {
+  if (!state.repair) await startRepair();
+  const repair = state.repair;
+  if (repair.data.state !== 'open') return;
+  const { data } = await request('goal_plan', { repair_id: repair.data.repair_id });
+  repair.planning = data;
+  if (data.candidates.length) fillRepairCandidates(data.candidates);
+  renderCurrentView();
+}));
+$('repair-close').addEventListener('click', () => task('关闭修复会话…', async () => {
+  await request('repair_close', { repair_id: state.repair.data.repair_id });
+  state.repair = null;
+  renderCurrentView();
+}));
+$('repair-form').addEventListener('submit', event => {
+  event.preventDefault();
+  task('试执行本轮候选…', async () => {
+    const previous = state.repair;
+    const paired = previous.data.mode === 'paired_search';
+    const proposals = [];
+    for (const index of [1, 2]) {
+      const text = $(`repair-labels-${index}`).value.trim();
+      if (!text) {
+        if (index === 1) throw new Error('请填写候选 1 的规则标签。');
+        break;
+      }
+      proposals.push({
+        base: $(`repair-base-${index}`).value, labels: text.split(/\s+/),
+        ...(paired ? { path_id: $(`repair-path-${index}`).value } : {}),
+      });
+    }
+    const recovery = paired && $('repair-overlap').checked && recoverOverlappingCandidates(proposals, previous.data.paths);
+    const candidates = recovery ? [proposals[recovery.kept_index]] : proposals;
+    const response = await request('repair_try', {
+      repair_id: previous.data.repair_id, expected_round: previous.data.next_round, candidates,
+    });
+    $('repair-overlap').checked = false;
+    state.repair = advanceRepairHistory(previous, response.data, candidates, recovery);
+    if (previous.planning?.candidates.length) fillRepairCandidates([]);
+    renderCurrentView();
+  });
+});
 $('export').addEventListener('click', () => task('生成自足普通证明文件…', async () => {
   const new_label = $('export-label').value.trim();
   if (!new_label) throw new Error('请填写一个新的定理标签。');
-  const response = await request('export', { session_id: state.session, new_label });
-  download(response.data.text, `${new_label}.mm`, 'text/plain;charset=us-ascii');
+  const response = state.repair
+    ? await request('repair_export', { repair_id: state.repair.data.repair_id, new_label })
+    : await request('export', { session_id: state.session, new_label });
+  const filename = `${new_label}.mm`;
+  const blob = download(response.data.text, filename, 'text/plain;charset=us-ascii');
+  registerCCheckExport(blob, filename);
   notice('已生成下载文件。', true);
 }));
 $('run-replay').addEventListener('click', () => task('检查数据库原证明并生成回放…', async () => {

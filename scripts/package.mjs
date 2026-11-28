@@ -27,15 +27,15 @@ for (const directory of ['dist', 'web', 'LICENSES', 'benchmarks', 'examples']) {
   copy(join(root, directory), join(stage, directory));
 }
 for (const file of [
-  'bin/host.mjs', 'bin/moonmetamath.mjs', 'bin/actions.mjs',
+  'bin/host.mjs', 'bin/moonmetamath.mjs', 'bin/actions.mjs', 'bin/c-check.mjs',
   'bin/stdio.mjs', 'bin/stdio-worker.mjs', 'LICENSE',
-  ...packageDocs, 'tests/fixtures/manifest.json', 'scripts/toolchain.lock.json',
+  ...packageDocs, 'tests/fixtures/manifest.json', 'scripts/toolchain.lock.json', 'scripts/serve.mjs', 'scripts/oracle.mjs',
 ]) copyFile(file);
 for (const name of ['demo0.mm', 'miu.mm', 'hol.mm', 'LICENSE']) {
   copyFile(`tests/fixtures/upstream/set-mm/${name}`);
 }
 const documentLinks = checkPackageLinks(stage);
-writeFileSync(join(stage, 'USAGE.txt'), `MoonMetamath ${version}\nRequires Node.js 24.\nnode bin/moonmetamath.mjs --help\nnode bin/moonmetamath.mjs verify tests/fixtures/upstream/set-mm/hol.mm\nServe this folder with a static HTTP server to open web/.\nDevelopment commands in PROJECT.md require a source checkout.\nSee docs/CLI.md and docs/THIRD_PARTY.md.\n`);
+writeFileSync(join(stage, 'USAGE.txt'), `MoonMetamath ${version}\nRequires Node.js 24.\nnode bin/moonmetamath.mjs --help\nnode bin/moonmetamath.mjs verify tests/fixtures/upstream/set-mm/hol.mm\nnode scripts/serve.mjs --port 4173\nBrowser C checking uses dist/metamath-wasm when included. The CLI check-c command uses a separately supplied native Metamath executable.\nDevelopment commands in PROJECT.md require a source checkout.\nSee docs/CLI.md and docs/THIRD_PARTY.md.\n`);
 
 const zip = join(out, `moonmetamath-${version}-node24.zip`);
 const python = process.env.PYTHON || 'python';
@@ -53,6 +53,10 @@ for (const args of [
   ['rules', 'tests/fixtures/upstream/set-mm/demo0.mm', '--theorem', 'th1', '--query', 'tt', '--limit', '1'],
   ['session', join(unpack, 'mini.mm'), '--theorem', 'th', '--actions', join(unpack, 'actions.json'), '--export', join(unpack, 'candidate.mm'), '--new-label', 'portable-proof'],
   ['verify', join(unpack, 'candidate.mm')],
+  ['repair', 'examples/repair/essential-and-stack.mm', '--theorem', 'target', '--actions', 'examples/repair/search-plan.json', '--export', join(unpack, 'repaired.mm'), '--new-label', 'portable-repair'],
+  ['verify', join(unpack, 'repaired.mm')],
+  ['repair', 'examples/repair/paired-workbench.mm', '--theorem', 'target', '--actions', 'examples/repair/paired-plan.json', '--export', join(unpack, 'paired.mm'), '--new-label', 'paired-workbench-result'],
+  ['verify', join(unpack, 'paired.mm')],
 ]) {
   const result = spawnSync(process.execPath, ['bin/moonmetamath.mjs', ...args], {
     cwd: extracted, env: { ...process.env, MOON_HOME: 'unavailable', PATH: join(out, 'no-compiler') }, encoding: 'utf8',
@@ -75,6 +79,13 @@ for (const args of [
   if (args[0] === 'session') {
     const response = JSON.parse(result.stdout);
     if (response.outcome !== 'valid' || response.operation !== 'export') throw new Error('Unpacked export failed');
+  }
+  if (args[0] === 'repair') {
+    const response = JSON.parse(result.stdout);
+    const expectedMode = args[1].includes('paired-workbench') ? 'paired_search' : 'search';
+    if (response.outcome !== 'candidate' || response.data.repair.mode !== expectedMode) {
+      throw new Error('Unpacked repair failed');
+    }
   }
 }
 run(process.execPath, ['scripts/agent-smoke.mjs', '--package', extracted, '--out', join(out, 'stdio')]);

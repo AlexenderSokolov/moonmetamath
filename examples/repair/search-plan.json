@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "initial_labels": ["good"],
+  "rounds": [
+    {"candidates": [{"base": "current", "labels": ["wrong", "finish"]}]},
+    {"candidates": [
+      {"base": "current", "labels": ["good", "finish"]},
+      {"base": "checkpoint", "labels": ["finish"]}
+    ]}
+  ]
+}

@@ -64,7 +64,7 @@ SOFTWARE.
 
 ## 独立官方 C 检查器
 
-独立对照使用 [metamath/metamath-exe](https://github.com/metamath/metamath-exe/tree/9898f5d1bb27045d764dd01672862a1c2a3b4f5e)，固定 commit `9898f5d1bb27045d764dd01672862a1c2a3b4f5e`，**GPL-2.0-or-later**。源码与本地编译产物位于忽略的 `.references/metamath-exe/`，仅作为开发测试中的独立进程运行；没有链接进 MoonBit、CLI 或 Web 产品，也不随本项目包分发。
+独立对照使用 [metamath/metamath-exe](https://github.com/metamath/metamath-exe/tree/9898f5d1bb27045d764dd01672862a1c2a3b4f5e)，固定 commit `9898f5d1bb27045d764dd01672862a1c2a3b4f5e`，**GPL-2.0-or-later**。实验和文件 CLI 使用 `.references/metamath-exe/` 中另行取得的原生可执行文件。Web 将同一版本的 C 源码编译成 WebAssembly，独立运行在浏览器 Worker 中。静态站点把对应 C 源码、许可证和构建说明随 Wasm 放在 `dist/metamath-wasm/source.tar.gz`，复用同目录的 `build.json` 标识输入和产物。WebAssembly 的加载代码由 Emscripten 4.0.23 生成。 [检查入口](CLI.md#独立-c-检查) · [Emscripten 许可证](https://github.com/emscripten-core/emscripten/blob/4.0.23/LICENSE)
 
 官方 C 的批量结果存在 7 项记录在案的上游分歧，见 [COMPATIBILITY.md](COMPATIBILITY.md)。浏览器实际导出的普通证明由该检查器接受。不得把“参考工具存在”或 READ 成功作为证明验证证据。
 
@@ -75,4 +75,4 @@ Metamath 语言规范与背景参考见原始 [REFERENCES.md](../REFERENCES.md)�
 
 ## Optional 0.4 performance corpus
 
-benchmarks/databases.lock.json pins complete hol.mm, nf.mm and set.mm to the already fixed metamath/set.mm commit. Original headers and CC0-1.0 license are preserved by scripts/fetch-performance-data.mjs. Large corpus bytes remain in ignored .references/performance and are not included in the product archive. Published benchmark records contain input identities, measured phase data and counts, not a replacement copy of the databases. The independent official C checker remains development-only.
+benchmarks/databases.lock.json pins complete hol.mm, nf.mm and set.mm to the already fixed metamath/set.mm commit. Original headers and CC0-1.0 license are preserved by scripts/fetch-performance-data.mjs. Large corpus bytes remain in ignored .references/performance and are not included in the product archive. Published benchmark records contain input identities, measured phase data and counts, not a replacement copy of the databases.

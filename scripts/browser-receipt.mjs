@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -6,13 +6,16 @@ import { root } from './common.mjs';
 
 export const webAssets = [
   'web/index.html', 'web/app.mjs', 'web/worker.mjs', 'web/notebook.mjs', 'web/style.css',
-  'dist/moonmetamath-core.mjs', 'web/theorems.mjs',
+  'dist/moonmetamath-core.mjs', 'web/theorems.mjs', 'web/repair.mjs', 'web/repair-candidates.mjs', 'web/c-check.mjs',
+  'web/c-check-worker.mjs', 'web/c-verdict.mjs',
   'tests/fixtures/upstream/set-mm/demo0.mm', 'tests/fixtures/upstream/set-mm/miu.mm', 'tests/fixtures/upstream/set-mm/hol.mm',
   'examples/exercises/01-first-steps.mm', 'examples/exercises/02-essential-hypothesis.mm', 'examples/exercises/03-disjoint.mm',
 ];
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export function assetHashes() {
-  return Object.fromEntries(webAssets.map(path => [path, digest(readFileSync(join(root, path)))]));
+  const wasmAssets = ['build.json', 'metamath.mjs', 'metamath.wasm', 'source.tar.gz'].map(name => `dist/metamath-wasm/${name}`);
+  const paths = existsSync(join(root, wasmAssets[0])) ? [...webAssets, ...wasmAssets] : webAssets;
+  return Object.fromEntries(paths.map(path => [path, digest(readFileSync(join(root, path)))]));
 }
 const required = ['lifecycle', 'failed-switch', 'notebook', 'cancel', 'export'];
 export function validateBrowserEvidence(receipt, results, currentAssets = assetHashes()) {
@@ -46,8 +49,14 @@ export function readBrowserEvidence(receiptPath) {
   const bytes = readFileSync(join(root, receipt.results));
   assert.equal(digest(bytes), receipt.results_sha256, 'Browser report changed');
   validateBrowserEvidence(receipt, JSON.parse(bytes));
-  const independent = JSON.parse(readFileSync(join(root, receipt.independent_result), 'utf8'));
-  assert.equal(independent.status, 'valid', 'Browser export not independently verified');
-  assert.equal(digest(readFileSync(join(root, receipt.download))), independent.inputSha256, 'Browser export bytes changed');
+  for (const [label, verdictPath, downloadPath] of [
+    ['Browser export', receipt.independent_result, receipt.download],
+    ['Browser repair export', receipt.repair_independent_result, receipt.repair_download],
+    ['Browser paired repair export', receipt.paired_independent_result, receipt.paired_download],
+  ]) {
+    const checked = JSON.parse(readFileSync(join(root, verdictPath), 'utf8'));
+    assert.equal(checked.status, 'valid', `${label} not independently verified`);
+    assert.equal(digest(readFileSync(join(root, downloadPath))), checked.inputSha256, `${label} bytes changed`);
+  }
   return receipt;
 }
