@@ -126,9 +126,21 @@ jobs:
           name: verified-site
           path: artifacts/site
       - uses: actions/configure-pages@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the Pages artifact client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: .github/actions/wait-pages-artifact
       - uses: actions/upload-pages-artifact@v3
+        id: pages_upload
         with:
           path: artifacts/site
+      - name: Wait for the uploaded Pages artifact to become visible
+        uses: ./.github/actions/wait-pages-artifact
+        timeout-minutes: 3
+        with:
+          artifact_id: ${{ steps.pages_upload.outputs.artifact_id }}
       - name: Deploy verified sources
         id: deployment
         uses: actions/deploy-pages@v4

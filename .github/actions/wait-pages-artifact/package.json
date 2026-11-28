@@ -1,0 +1,7 @@
+{
+  "name": "moonmetamath-wait-pages-artifact",
+  "private": true,
+  "dependencies": {
+    "@actions/artifact": "6.3.1"
+  }
+}

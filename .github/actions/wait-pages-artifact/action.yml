@@ -1,0 +1,9 @@
+name: Wait for the uploaded Pages artifact
+description: Wait until the uploaded artifact is visible to the Actions artifact client
+inputs:
+  artifact_id:
+    description: ID returned by upload-pages-artifact
+    required: true
+runs:
+  using: node24
+  main: index.mjs

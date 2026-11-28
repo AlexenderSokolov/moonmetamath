@@ -41,10 +41,18 @@ test('performance classification keeps timeout, OOM, and host failures separate'
 
 test('journal preserves an unfinished phase as null rather than inventing zero', () => {
   const file = join(base, 'interrupted.jsonl');
-  writeFileSync(file, JSON.stringify({ type: 'phase_start', name: 'load', at_ms: 2, memory: {} }) + '\n' + '{truncated');
+  const read = { name: 'read', scope: 'file_io', memory: {} };
+  const events = [
+    { type: 'phase_start', ...read, at_ms: 0 },
+    { type: 'phase_end', ...read, at_ms: 1, status: 'completed', duration_ms: 1 },
+    { type: 'phase_start', name: 'load', scope: 'dispatch', at_ms: 2, memory: {} },
+  ];
+  writeFileSync(file, events.map(event => JSON.stringify(event)).join('\n') + '\n{truncated');
   const phases = readJournal(file).phases;
-  assert.equal(phases[0].status, 'interrupted');
-  assert.equal(phases[0].duration_ms, null);
+  assert.deepEqual(phases.map(({ name, status, duration_ms }) => [name, status, duration_ms]), [
+    ['read', 'completed', 1],
+    ['load', 'interrupted', null],
+  ]);
 });
 
 test('summary includes completed samples only and rejects unfinished finite phase times', () => {
@@ -83,14 +91,21 @@ test('checksum mismatch stops a cell before engine import and retains the failed
   assert.ok(!row.phases.some(p => p.name === 'engine_import'));
 });
 
-test('a hard parent deadline stops the first stuck cell and retains its started dispatch', () => {
-  const engine = successfulEngine.replace("const r=JSON.parse(s);", "const r=JSON.parse(s); if(r.operation==='load')while(true){};");
-  const { row, report, result } = run(engine, ['--timeout-ms', '600']);
-  assert.equal(result.status, 1);
-  assert.equal(row.status, 'timeout');
-  assert.equal(report.cells[0].samples.length, 1);
-  assert.ok(row.phases.some(p => p.name === 'load' && p.status === 'interrupted' && p.duration_ms === null));
-  assert.ok(row.phases.some(p => p.name === 'read' && p.status === 'completed'));
+test('a hard deadline bounds the entire child process and stops the cell after one timeout', () => {
+  const stall = 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);';
+  const beforeLoad = stall + successfulEngine;
+  const duringLoad = successfulEngine.replace('const r=JSON.parse(s);', "const r=JSON.parse(s); if(r.operation==='load'){" + stall + '}');
+  for (const engine of [beforeLoad, duringLoad]) {
+    const { row, report, result } = run(engine, ['--timeout-ms', '600']);
+    assert.equal(result.status, 1);
+    assert.equal(row.status, 'timeout');
+    assert.equal(row.parent.deadline_triggered, true);
+    assert.equal(row.parent.exit_code, null);
+    assert.equal(report.cells[0].samples.length, 1);
+    assert.equal(report.cells[0].stopped_on_first_failure, true);
+    // The clock includes startup and journal I/O; no child phase is guaranteed.
+    assert.equal(row.verify, null);
+  }
 });
 
 test('an actual bounded V8 heap exhaustion is classified from retained stderr', () => {
