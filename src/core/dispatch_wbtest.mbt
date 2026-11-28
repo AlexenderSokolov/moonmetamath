@@ -17,8 +17,8 @@ fn theorem_page(
   engine : Engine,
   database : String,
   query : String,
-  offset : Int,
-  limit : Int,
+  offset : Int32,
+  limit : Int32,
 ) -> Json {
   lifecycle_call(engine, "theorems", [
     ("database_id", jstring(database)),

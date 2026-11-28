@@ -1,23 +1,25 @@
 ///|
 /// A stable, source-local diagnostic. Offsets are ASCII byte offsets, end-exclusive.
+#derive(Debug, Eq)
 pub struct MMError {
   code : String
   message : String
   source : String
-  start : Int
-  end : Int
-  line : Int
-  column : Int
-} derive(Debug, Eq)
+  start : Int32
+  end : Int32
+  line : Int32
+  column : Int32
+}
 
 ///|
 /// A statement together with its original declaration context.
+#derive(Debug)
 pub struct MMDecl {
   priv label : String
   priv kind : String
   priv expression : Array[String]
   priv proof : Array[String]
-  priv order : Int
+  priv order : Int32
   priv hypotheses : Array[String]
   priv disjoint : Array[(String, String)]
   priv active_disjoint : Array[(String, String)]
@@ -25,31 +27,33 @@ pub struct MMDecl {
   priv active_hypotheses : Array[String]
   priv mut status : String
   priv source : String
-  priv start : Int
-  priv end : Int
-  priv line : Int
-  priv column : Int
-} derive(Debug)
+  priv start : Int32
+  priv end : Int32
+  priv line : Int32
+  priv column : Int32
+}
 
 ///|
+#derive(Debug)
 pub struct MMDatabase {
   priv statements : Array[MMDecl]
-  priv theorem_indices : Array[Int]
-  priv labels : Map[String, Int]
+  priv theorem_indices : Array[Int32]
+  priv labels : Map[String, Int32]
   priv entry : String
   priv sources : Array[(String, String)]
-} derive(Debug)
+}
 
 ///|
+#derive(Debug, Eq)
 pub struct Limits {
-  max_file_bytes : Int
-  max_total_bytes : Int
-  max_include_depth : Int
-  max_tokens : Int
-  max_operations : Int
-  max_stack_items : Int
-  max_expression_tokens : Int
-} derive(Debug, Eq)
+  max_file_bytes : Int32
+  max_total_bytes : Int32
+  max_include_depth : Int32
+  max_tokens : Int32
+  max_operations : Int32
+  max_stack_items : Int32
+  max_expression_tokens : Int32
+}
 
 ///|
 pub fn default_limits() -> Limits {
@@ -65,14 +69,15 @@ pub fn default_limits() -> Limits {
 }
 
 ///|
+#derive(Debug, Eq)
 pub struct MMToken {
   text : String
   source : String
-  start : Int
-  end : Int
-  line : Int
-  column : Int
-} derive(Debug, Eq)
+  start : Int32
+  end : Int32
+  line : Int32
+  column : Int32
+}
 
 ///|
 fn token_error(token : MMToken, code : String, message : String) -> MMError {

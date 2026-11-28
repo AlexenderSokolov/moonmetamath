@@ -1,4 +1,4 @@
-import {existsSync,readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {join,resolve,dirname,delimiter} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
@@ -6,8 +6,7 @@ export const root=dirname(dirname(fileURLToPath(import.meta.url)));
 export const version=readFileSync(join(root,'moon.mod'),'utf8').match(/version\s*=\s*"([^"]+)"/)[1];
 export function toolchain(){
  const platform=process.platform==='win32'?'windows-x86_64':'linux-x86_64';
- const local=join(root,'.toolchains',platform), old=resolve(root,'..','moonportcheck','.toolchains',platform);
- const home=process.env.MOONMETAMATH_TOOLCHAIN_HOME || (existsSync(join(local,'bin',process.platform==='win32'?'moon.exe':'moon'))?local:process.platform==='win32'?old:local);
+ const home=resolve(root,process.env.MOONMETAMATH_TOOLCHAIN_HOME || join('.toolchains',platform));
  return {moon:join(home,'bin',process.platform==='win32'?'moon.exe':'moon'),env:{...process.env,MOON_HOME:home,PATH:join(home,'bin')+delimiter+process.env.PATH}};
 }
 export function run(file,args,options={}){

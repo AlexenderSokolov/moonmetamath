@@ -14,9 +14,7 @@ const platform = process.platform === 'win32' && process.arch === 'x64'
   : process.platform === 'linux' && process.arch === 'x64' ? 'linux-x86_64' : null;
 if (!platform) throw new Error('This release supports Windows x64 and Linux x64 toolchains.');
 const localHome = join('.toolchains', platform);
-const legacyHome = resolve(root, '..', 'moonportcheck', '.toolchains', platform);
-const fallbackHome = process.platform === 'win32' && !existsSync(resolve(root, localHome, 'bin', 'moon.exe')) && existsSync(join(legacyHome, 'bin', 'moon.exe')) ? legacyHome : localHome;
-const home = resolve(root, process.env.MOONMETAMATH_TOOLCHAIN_HOME || (process.argv[2] === 'install' ? localHome : fallbackHome));
+const home = resolve(root, process.env.MOONMETAMATH_TOOLCHAIN_HOME || localHome);
 const cache = resolve(root, process.env.MOONMETAMATH_TOOLCHAIN_CACHE || join('.toolchains', 'downloads'));
 const ext = process.platform === 'win32' ? '.exe' : '';
 const moon = join(home, 'bin', `moon${ext}`);
@@ -37,7 +35,7 @@ function verifyNode() {
 
 function verify(requireBundles = true) {
   verifyNode();
-  if (!existsSync(moon)) throw new Error('Project MoonBit is missing. Run scripts/toolchain.ps1 -Install or bash scripts/toolchain.sh install.');
+  if (!existsSync(moon)) throw new Error('Project MoonBit is missing. Run node scripts/toolchain.mjs install.');
   const compiler = run(join(home, 'bin', `moonc${ext}`), ['-v'], true).trim();
   if (compiler !== lock.compiler) throw new Error(`Compiler drift: expected ${lock.compiler}; got ${compiler}.`);
   const actualMoon = run(moon, ['version'], true).trim();
@@ -50,12 +48,16 @@ function verify(requireBundles = true) {
     for (const target of lock.core_targets) {
       const bundle = join(home, 'lib', 'core', '_build', target, 'release', 'bundle');
       const index = join(bundle, 'all_pkgs.json');
-      if (!existsSync(index) || !existsSync(join(bundle, 'core.core'))) {
+      if (!existsSync(index)) {
         throw new Error(`Standard-library bundle ${target} is missing. Re-run the project toolchain installer.`);
       }
       const packages = JSON.parse(readFileSync(index, 'utf8')).packages;
-      if (!Array.isArray(packages) || packages.length === 0 || packages.some((pkg) => !existsSync(pkg.artifact))) {
-        throw new Error(`Standard-library interfaces for ${target} are incomplete. Re-run the project toolchain installer.`);
+      // The index also lists packages that are unavailable on this backend.
+      for (const name of ['builtin', 'prelude', 'json', 'debug']) {
+        const artifact = packages.find((pkg) => pkg.rel === name)?.artifact;
+        if (!artifact || !existsSync(artifact) || !existsSync(artifact.replace(/\.mi$/, '.core'))) {
+          throw new Error(`Standard-library package ${name} for ${target} is incomplete. Re-run the project toolchain installer.`);
+        }
       }
     }
   }

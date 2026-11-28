@@ -28,7 +28,7 @@ function invoke(label, command, commandArgs, cwd) {
 }
 writeFileSync(join(consumer, 'moon.mod'), `name = "moonmetamath-consumer/smoke"\nversion = "0.1.0"\n${registry ? '' : `import {\n  "${moduleName}@${requestedVersion}",\n}\n`}`);
 writeFileSync(join(consumer, 'moon.work'), `members = ${JSON.stringify(registry ? ['.'] : ['.', root.replaceAll('\\', '/')])}\n`);
-writeFileSync(join(consumer, 'moon.pkg'), `import {\n  "${moduleName}",\n  "moonbitlang/core/json",\n}\noptions(is_main: true)\n`);
+writeFileSync(join(consumer, 'moon.pkg'), `import {\n  "${moduleName}",\n  "moonbitlang/core/json",\n}\npkgtype(kind: "executable")\n`);
 const load = { schema_version: 1, request_id: 'consumer-load', operation: 'load', entry: 'consumer.mm', sources: [{ source_id: 'consumer.mm', text: '$c |- a $. ax $a |- a $. th $p |- a $= ax $.' }] };
 const exportLabel = `consumer-export-${Date.now()}`;
 const summaryQuery = Number(requestedVersion.split('.')[0]) > 0 || Number(requestedVersion.split('.')[1]) >= 6;

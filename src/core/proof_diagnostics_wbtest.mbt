@@ -20,10 +20,10 @@ fn span_diagnostic(report : MMReport) -> MMError {
 fn span_check(
   text : String,
   code : String,
-  start : Int,
-  end : Int,
-  line : Int,
-  column : Int,
+  start : Int32,
+  end : Int32,
+  line : Int32,
+  column : Int32,
 ) -> Unit raise {
   let db = proof_fixture(text)
   let report = verify_database(db, default_limits())
@@ -504,10 +504,10 @@ fn span_probe(proof : String) -> MMDatabase {
 fn span_expect(
   err : MMError,
   code : String,
-  start : Int,
-  end : Int,
-  line : Int,
-  column : Int,
+  start : Int32,
+  end : Int32,
+  line : Int32,
+  column : Int32,
 ) -> Unit raise {
   assert_eq(err.code, code)
   assert_eq(err.source, "probe.mm")
@@ -524,10 +524,10 @@ fn span_probe_check(
   proof : String,
   outcome : String,
   code : String,
-  start : Int,
-  end : Int,
-  line : Int,
-  column : Int,
+  start : Int32,
+  end : Int32,
+  line : Int32,
+  column : Int32,
 ) -> Unit raise {
   let report = verify_database(span_probe(proof), default_limits())
   assert_eq(report.outcome, outcome)

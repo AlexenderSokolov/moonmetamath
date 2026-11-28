@@ -33,7 +33,7 @@ fn declaration_source_text(db : MMDatabase, source : String) -> String? {
 /// declaration-level error instead of inventing a position: an index outside
 /// the proof, a missing source text, a rewind failure, a token that does not
 /// match `proof[proof_index]`, or a span outside the declaration.
-fn find_proof_token(session : MMSession, proof_index : Int) -> MMToken? {
+fn find_proof_token(session : MMSession, proof_index : Int32) -> MMToken? {
   let target = session.db.statements[session.target_index]
   if proof_index < 0 || proof_index >= target.proof.length() {
     return None
@@ -94,7 +94,7 @@ fn find_proof_token(session : MMSession, proof_index : Int) -> MMToken? {
 fn proof_token_error(
   session : MMSession,
   error : MMError,
-  proof_index : Int,
+  proof_index : Int32,
 ) -> MMError {
   let token = match find_proof_token(session, proof_index) {
     Some(value) => value
@@ -119,8 +119,8 @@ fn proof_token_error(
 fn proof_character_error(
   session : MMSession,
   error : MMError,
-  proof_index : Int,
-  character_index : Int,
+  proof_index : Int32,
+  character_index : Int32,
 ) -> MMError {
   let token = match find_proof_token(session, proof_index) {
     Some(value) => value

@@ -32,6 +32,8 @@ jobs:
           arch: x86
       - name: Install and verify fixed project MoonBit toolchain
         run: node scripts/toolchain.mjs install
+      - name: Toolchain version
+        run: node scripts/toolchain.mjs version
       - name: Fetch pinned fixtures and build independent C checker
         run: node scripts/fixtures.mjs fetch --profile october
       - name: Format, interfaces, both backends, host integration and 79 fixtures

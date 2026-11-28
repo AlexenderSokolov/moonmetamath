@@ -4,7 +4,7 @@ priv struct MMEnv {
   ever_variables : Map[String, Bool]
   variable_types : Map[String, String]
   variables : Array[String]
-  hypotheses : Array[Int]
+  hypotheses : Array[Int32]
   disjoint : Array[(String, String)]
   disjoint_set : Map[(String, String), Bool]
   // Snapshots are private, immutable after publication, and independent of the
@@ -13,7 +13,7 @@ priv struct MMEnv {
   mut hypotheses_snapshot : Array[String]?
   mut disjoint_snapshot : Array[(String, String)]?
   statements : Array[MMDecl]
-  labels : Map[String, Int]
+  labels : Map[String, Int32]
 }
 
 ///|
@@ -98,7 +98,7 @@ fn pair_canonical(a : String, b : String) -> (String, String) {
 }
 
 ///|
-fn active_f(env : MMEnv, variable : String) -> Int? {
+fn active_f(env : MMEnv, variable : String) -> Int32? {
   for idx in env.hypotheses {
     let h = env.statements[idx]
     if h.kind == "$f" && h.expression[1] == variable {

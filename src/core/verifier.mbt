@@ -2,12 +2,12 @@
 pub(all) struct MMReport {
   outcome : String
   complete : Bool
-  declaration_count : Int
-  proof_count : Int
-  verified_count : Int
-  invalid_count : Int
-  incomplete_count : Int
-  not_checked_count : Int
+  declaration_count : Int32
+  proof_count : Int32
+  verified_count : Int32
+  invalid_count : Int32
+  incomplete_count : Int32
+  not_checked_count : Int32
   diagnostics : Array[MMError]
 }
 

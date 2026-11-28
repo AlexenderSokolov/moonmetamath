@@ -8,13 +8,13 @@ priv struct MMScanner {
   source : String
   text : String
   limits : Limits
-  end_offset : Int
-  mut offset : Int
-  mut line : Int
-  mut column : Int
+  end_offset : Int32
+  mut offset : Int32
+  mut line : Int32
+  mut column : Int32
   mut previous_cr : Bool
   mut comment : MMToken?
-  mut token_count : Int
+  mut token_count : Int32
 }
 
 ///|
@@ -237,7 +237,7 @@ fn prepare_scanner(
   source : String,
   text : String,
   limits : Limits,
-) -> Result[(MMScanner, Int), MMError] {
+) -> Result[(MMScanner, Int32), MMError] {
   let scanner = match new_scanner(source, text, limits) {
     Ok(scanner) => scanner
     Err(error) => return Err(error)
@@ -270,10 +270,10 @@ fn prepare_scanner(
 fn scanner_for_diagnostic(
   source : String,
   text : String,
-  start : Int,
-  end : Int,
-  line : Int,
-  column : Int,
+  start : Int32,
+  end : Int32,
+  line : Int32,
+  column : Int32,
 ) -> MMScanner? {
   if start < 0 || start >= end || end > text.length() || line < 1 || column < 1 {
     return None

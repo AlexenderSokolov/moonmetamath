@@ -32,11 +32,11 @@ pub fn preview_label(MMSession, String) -> Result[(MMStepEvent, MMSessionView), 
 
 pub fn replay_proof(MMDatabase, String, Limits) -> Result[MMSession, MMError]
 
-pub fn rewind(MMSession, Int) -> Result[MMSessionView, MMError]
+pub fn rewind(MMSession, Int32) -> Result[MMSessionView, MMError]
 
 pub fn scan_source(String, String, Limits) -> Result[Array[MMToken], MMError]
 
-pub fn search_rules(MMDatabase, String, String, String, Int, Int) -> Result[MMRulePage, MMError]
+pub fn search_rules(MMDatabase, String, String, String, Int32, Int32) -> Result[MMRulePage, MMError]
 
 pub fn start_proof(MMDatabase, String, Limits) -> Result[MMSession, MMError]
 
@@ -49,15 +49,16 @@ pub struct Engine {
   // private fields
 }
 
+#derive(Eq, @debug.Debug)
 pub struct Limits {
-  max_file_bytes : Int
-  max_total_bytes : Int
-  max_include_depth : Int
-  max_tokens : Int
-  max_operations : Int
-  max_stack_items : Int
-  max_expression_tokens : Int
-} derive(Eq, @debug.Debug)
+  max_file_bytes : Int32
+  max_total_bytes : Int32
+  max_include_depth : Int32
+  max_tokens : Int32
+  max_operations : Int32
+  max_stack_items : Int32
+  max_expression_tokens : Int32
+}
 pub fn Limits::equal(Self, Self) -> Bool
 pub fn Limits::not_equal(Self, Self) -> Bool
 pub fn Limits::to_repr(Self) -> @debug.Repr
@@ -72,25 +73,28 @@ pub(all) struct MMCreatedGoal {
   disjoint : Array[(String, String)]
 }
 
+#derive(@debug.Debug)
 pub struct MMDatabase {
   // private fields
-} derive(@debug.Debug)
+}
 pub fn MMDatabase::to_repr(Self) -> @debug.Repr
 
+#derive(@debug.Debug)
 pub struct MMDecl {
   // private fields
-} derive(@debug.Debug)
+}
 pub fn MMDecl::to_repr(Self) -> @debug.Repr
 
+#derive(Eq, @debug.Debug)
 pub struct MMError {
   code : String
   message : String
   source : String
-  start : Int
-  end : Int
-  line : Int
-  column : Int
-} derive(Eq, @debug.Debug)
+  start : Int32
+  end : Int32
+  line : Int32
+  column : Int32
+}
 pub fn MMError::equal(Self, Self) -> Bool
 pub fn MMError::not_equal(Self, Self) -> Bool
 pub fn MMError::to_repr(Self) -> @debug.Repr
@@ -104,12 +108,12 @@ pub(all) struct MMExport {
 pub(all) struct MMReport {
   outcome : String
   complete : Bool
-  declaration_count : Int
-  proof_count : Int
-  verified_count : Int
-  invalid_count : Int
-  incomplete_count : Int
-  not_checked_count : Int
+  declaration_count : Int32
+  proof_count : Int32
+  verified_count : Int32
+  invalid_count : Int32
+  incomplete_count : Int32
+  not_checked_count : Int32
   diagnostics : Array[MMError]
 }
 
@@ -129,8 +133,8 @@ pub(all) struct MMRuleHypothesis {
 
 pub(all) struct MMRulePage {
   rules : Array[MMRule]
-  total : Int
-  offset : Int
+  total : Int32
+  offset : Int32
 }
 
 pub struct MMSession {
@@ -143,7 +147,7 @@ pub(all) struct MMSessionView {
   active_hypotheses : Array[(String, Array[String])]
   state : String
   mode : String
-  successful_step_count : Int
+  successful_step_count : Int32
   stack : Array[Array[String]]
 }
 
@@ -151,19 +155,20 @@ pub(all) struct MMStepEvent {
   label : String
   hypotheses : Array[String]
   substitutions : Array[(String, Array[String])]
-  popped : Int
-  pushed : Int
+  popped : Int32
+  pushed : Int32
   result : Array[String]
 }
 
+#derive(Eq, @debug.Debug)
 pub struct MMToken {
   text : String
   source : String
-  start : Int
-  end : Int
-  line : Int
-  column : Int
-} derive(Eq, @debug.Debug)
+  start : Int32
+  end : Int32
+  line : Int32
+  column : Int32
+}
 pub fn MMToken::equal(Self, Self) -> Bool
 pub fn MMToken::not_equal(Self, Self) -> Bool
 pub fn MMToken::to_repr(Self) -> @debug.Repr
