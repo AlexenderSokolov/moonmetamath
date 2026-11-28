@@ -28,10 +28,11 @@ schema 1 旧操作保持兼容；摘要查询不返回原证明。数据库与�
 
 ## 开发环境
 
-Node.js 24；compiler v0.10.14+7d59c7ec9、moon 0.1.20260920，来源见 scripts/toolchain.lock.json。使用项目安装器或 MOONMETAMATH_TOOLCHAIN_HOME 指定的隔离环境。
+源码构建使用 Node.js 24、MoonBit 编译器 `v1.0.0-rc1+3c0520448` 和 `moon 0.1.20261126`。项目安装器按 `scripts/toolchain.lock.json` 校验归档，也可通过 `MOONMETAMATH_TOOLCHAIN_HOME` 指定同版本的隔离环境。
 
 ```sh
 node scripts/toolchain.mjs install
+node scripts/toolchain.mjs version
 node scripts/fixtures.mjs fetch --profile october
 node scripts/build.mjs
 node scripts/check.mjs

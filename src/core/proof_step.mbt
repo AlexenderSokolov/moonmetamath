@@ -6,7 +6,7 @@
 priv enum ProofOp {
   ApplyLabel(String)
   SaveTop
-  ReuseSaved(Int)
+  ReuseSaved(Int32)
 }
 
 ///|
@@ -14,8 +14,8 @@ pub(all) struct MMStepEvent {
   label : String
   hypotheses : Array[String]
   substitutions : Array[(String, Array[String])]
-  popped : Int
-  pushed : Int
+  popped : Int32
+  pushed : Int32
   result : Array[String]
 }
 
@@ -96,8 +96,8 @@ fn event_retention_budget(
   session : MMSession,
   result : Array[String],
   substitutions : Array[(String, Array[String])],
-  hypotheses : Int,
-) -> Result[Int, MMError] {
+  hypotheses : Int32,
+) -> Result[Int32, MMError] {
   if session.mode == "verify" {
     return Ok(session.retained_tokens)
   }

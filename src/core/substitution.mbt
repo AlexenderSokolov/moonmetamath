@@ -6,7 +6,7 @@
 fn bounded_substitute(
   expr : Array[String],
   subst : Map[String, Array[String]],
-  limit : Int,
+  limit : Int32,
   target : MMDecl,
 ) -> Result[Array[String], MMError] {
   let result : Array[String] = []

@@ -19,10 +19,11 @@ node bin/moonmetamath.mjs verify tests/fixtures/upstream/set-mm/demo0.mm
 
 ```sh
 node scripts/toolchain.mjs install
+node scripts/toolchain.mjs version
 node scripts/build.mjs
 ```
 
-工具链为 compiler `v0.10.14+7d59c7ec9`、moon `0.1.20260920`。已有隔离环境可用 `MOONMETAMATH_TOOLCHAIN_HOME` 指定。构建支持 Windows x64 和 Linux x64。
+源码构建锁定 MoonBit 编译器 `v1.0.0-rc1+3c0520448`、`moon 0.1.20261126` 及同版本标准库。构建支持 Windows x64 和 Linux x64，核心检查覆盖 JS 和 `wasm-gc`。已有同版本的隔离工具链可用 `MOONMETAMATH_TOOLCHAIN_HOME` 指定。
 
 ## Shell 接入
 

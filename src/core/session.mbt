@@ -1,7 +1,7 @@
 ///|
 pub struct MMSession {
   priv db : MMDatabase
-  priv target_index : Int
+  priv target_index : Int32
   priv limits : Limits
   priv mode : String
   priv mut state : String
@@ -9,8 +9,8 @@ pub struct MMSession {
   priv mut saved : Array[Array[String]]
   priv mut events : Array[MMStepEvent]
   priv mut labels : Array[String]
-  priv mut operations : Int
-  priv mut retained_tokens : Int
+  priv mut operations : Int32
+  priv mut retained_tokens : Int32
 }
 
 ///|
@@ -20,14 +20,14 @@ pub(all) struct MMSessionView {
   active_hypotheses : Array[(String, Array[String])]
   state : String
   mode : String
-  successful_step_count : Int
+  successful_step_count : Int32
   stack : Array[Array[String]]
 }
 
 ///|
 fn new_session(
   db : MMDatabase,
-  index : Int,
+  index : Int32,
   limits : Limits,
   mode : String,
 ) -> MMSession {
@@ -171,7 +171,7 @@ pub fn preview_label(
 ///|
 pub fn rewind(
   session : MMSession,
-  successful_step_count : Int,
+  successful_step_count : Int32,
 ) -> Result[MMSessionView, MMError] {
   let target = session.db.statements[session.target_index]
   if session.mode != "construct" {

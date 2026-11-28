@@ -17,8 +17,8 @@ pub(all) struct MMRule {
 ///|
 pub(all) struct MMRulePage {
   rules : Array[MMRule]
-  total : Int
-  offset : Int
+  total : Int32
+  offset : Int32
 }
 
 ///|
@@ -28,8 +28,8 @@ pub fn search_rules(
   target_label : String,
   query : String,
   typecode : String,
-  offset : Int,
-  limit : Int,
+  offset : Int32,
+  limit : Int32,
 ) -> Result[MMRulePage, MMError] {
   if offset < 0 || limit < 0 || limit > 100 {
     return Err(

@@ -15,7 +15,7 @@ pub fn new_engine() -> Engine {
 let default_engine : Engine = new_engine()
 
 ///|
-let wire_serial : Array[Int] = [0]
+let wire_serial : Array[Int32] = [0]
 
 ///|
 // Decimal digits avoid bounded integer wraparound reviving an expired handle.
@@ -43,7 +43,7 @@ fn jstring(value : String) -> Json {
 }
 
 ///|
-fn jnumber(value : Int) -> Json {
+fn jnumber(value : Int32) -> Json {
   Json::number(value.to_double())
 }
 
@@ -122,7 +122,7 @@ fn field_string(value : Json, key : String) -> Result[String, MMError] {
 }
 
 ///|
-fn field_int(value : Json, key : String) -> Result[Int, MMError] {
+fn field_int(value : Json, key : String) -> Result[Int32, MMError] {
   match json_field(value, key) {
     Some(Number(n, ..)) if n >= 0.0 &&
       n <= 2147483647.0 &&

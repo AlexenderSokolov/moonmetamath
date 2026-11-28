@@ -4,8 +4,8 @@ priv struct MMParseState {
   sources : Map[String, String]
   visited : Map[String, Bool]
   limits : Limits
-  mut token_count : Int
-  mut disjoint_operations : Int
+  mut token_count : Int32
+  mut disjoint_operations : Int32
 }
 
 ///|
@@ -99,7 +99,7 @@ fn next_parse_chunk(scanner : MMScanner) -> Result[Array[MMToken], MMError] {
 fn parse_file(
   state : MMParseState,
   source : String,
-  depth : Int,
+  depth : Int32,
   include_at : MMToken,
 ) -> Result[Unit, MMError] {
   if state.visited.contains(source) {
@@ -136,7 +136,7 @@ fn parse_file(
   }
   state.token_count = state.token_count + token_count
   let env = state.env
-  let scopes : Array[(Int, Int, Int, MMToken)] = []
+  let scopes : Array[(Int32, Int32, Int32, MMToken)] = []
   while true {
     let tokens = match next_parse_chunk(scanner) {
       Ok(tokens) => tokens
