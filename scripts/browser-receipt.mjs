@@ -1,8 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { root } from './common.mjs';
+import { cWasmAssetPaths, cWasmDirectory, cWasmManifest, cWasmPayloads, checkCWasmPayload, digest,
+  parseCWasmManifest, readCWasm } from './c-wasm-assets.mjs';
+
+export { digest };
 
 export const webAssets = [
   'web/index.html', 'web/app.mjs', 'web/worker.mjs', 'web/notebook.mjs', 'web/style.css',
@@ -11,14 +14,53 @@ export const webAssets = [
   'tests/fixtures/upstream/set-mm/demo0.mm', 'tests/fixtures/upstream/set-mm/miu.mm', 'tests/fixtures/upstream/set-mm/hol.mm',
   'examples/exercises/01-first-steps.mm', 'examples/exercises/02-essential-hypothesis.mm', 'examples/exercises/03-disjoint.mm',
 ];
-export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+export const publishedWebAssets = [...webAssets, ...cWasmAssetPaths];
+
 export function assetHashes() {
-  const wasmAssets = ['build.json', 'metamath.mjs', 'metamath.wasm', 'source.tar.gz'].map(name => `dist/metamath-wasm/${name}`);
-  const paths = existsSync(join(root, wasmAssets[0])) ? [...webAssets, ...wasmAssets] : webAssets;
-  return Object.fromEntries(paths.map(path => [path, digest(readFileSync(join(root, path)))]));
+  const hashes = Object.fromEntries(webAssets.map(path => [path, digest(readFileSync(join(root, path)))]));
+  const wasm = readCWasm(join(root, cWasmDirectory), { required: false });
+  for (const [name, bytes] of wasm?.files ?? []) hashes[cWasmDirectory + '/' + name] = digest(bytes);
+  return hashes;
 }
-const required = ['lifecycle', 'failed-switch', 'notebook', 'cancel', 'export'];
-export function validateBrowserEvidence(receipt, results, currentAssets = assetHashes()) {
+
+export async function hostedAssetHashes(base, { requireCWasm = false } = {}) {
+  async function read(path, { optional = false, redirect = 'follow' } = {}) {
+    const response = await fetch(new URL(path, base), { redirect, signal: AbortSignal.timeout(30000) }).catch(error => {
+      throw new Error('Cannot read hosted asset ' + path, { cause: error });
+    });
+    if (optional && [404, 410].includes(response.status)) return null;
+    if (!response.ok) throw new Error(`Cannot read hosted asset ${path}: HTTP ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  }
+
+  const hashes = {};
+  for (const path of webAssets) hashes[path] = digest(await read(path));
+  const manifestPath = cWasmDirectory + '/' + cWasmManifest;
+  const manifestBytes = await read(manifestPath, { optional: !requireCWasm, redirect: 'error' });
+  if (!manifestBytes) return hashes;
+
+  const manifest = parseCWasmManifest(manifestBytes);
+  hashes[manifestPath] = digest(manifestBytes);
+  for (const name of cWasmPayloads) {
+    const path = cWasmDirectory + '/' + name;
+    const bytes = await read(path, { redirect: name === 'metamath.wasm' ? 'error' : 'follow' });
+    checkCWasmPayload(manifest, name, bytes);
+    hashes[path] = digest(bytes);
+  }
+  return hashes;
+}
+
+export function comparePublishedAssets(expected, actual) {
+  return publishedWebAssets.map(path => {
+    if (!expected[path] || actual[path] !== expected[path]) {
+      throw new Error('Public asset differs from exact CI Pages artifact: ' + path);
+    }
+    return { path, sha256: actual[path], expected_source: 'successful exact-source CI Pages artifact' };
+  });
+}
+const baseChecks = ['lifecycle', 'failed-switch', 'notebook', 'cancel', 'export'];
+export function validateBrowserEvidence(receipt, results, currentAssets = assetHashes(), { checkCWasm = false } = {}) {
+  const required = checkCWasm ? [...baseChecks, 'c-wasm-files', 'c-wasm-concurrent-export'] : baseChecks;
   assert.equal(receipt.schema_version, 1, 'Unsupported browser receipt');
   assert.deepEqual(receipt.assets, currentAssets, 'Browser evidence does not identify this build/assets');
   assert.equal(results.stats?.unexpected, 0, 'Browser suite must have passed');

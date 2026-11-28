@@ -3,7 +3,8 @@ import { join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { root } from './common.mjs';
-import { assetHashes, webAssets, digest, validateBrowserEvidence } from './browser-receipt.mjs';
+import { assetHashes, hostedAssetHashes, digest, validateBrowserEvidence } from './browser-receipt.mjs';
+import { cWasmAssetPaths } from './c-wasm-assets.mjs';
 import { verify } from './oracle.mjs';
 
 mkdirSync(join(root, 'artifacts'), { recursive: true });
@@ -15,27 +16,23 @@ const remote = process.env.MOONMM_WEB_URL;
 async function testedAssets() {
   if (!remote) return assetHashes();
   const base = new URL('../', remote.endsWith('/') ? remote : remote + '/');
-  const hashes = {};
-  for (const path of webAssets) {
-    const response = await fetch(new URL(path, base), { signal: AbortSignal.timeout(30000) });
-    if (!response.ok) throw new Error(`Cannot read tested public asset ${path}: ${response.status}`);
-    hashes[path] = digest(Buffer.from(await response.arrayBuffer()));
-  }
-  return hashes;
+  return hostedAssetHashes(base);
 }
 const started = new Date().toISOString();
 let failure = null;
 try {
   const assets = await testedAssets();
+  const checkCWasm = cWasmAssetPaths.every(path => Object.hasOwn(assets, path));
   const run = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--reporter=json'], {
-    cwd: root, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportPath, MOONMETAMATH_BROWSER_OUT: out },
+    cwd: root, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportPath, MOONMETAMATH_BROWSER_OUT: out,
+      MOONMM_TEST_C_WASM: checkCWasm ? '1' : '0' },
     encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
   });
   writeFileSync(join(out, 'runner.stdout.txt'), run.stdout || '');
   writeFileSync(join(out, 'runner.stderr.txt'), run.stderr || '');
   if (run.error || run.status !== 0) throw new Error(`Actual browser tests failed (${run.error?.message || run.status}); ${out}`);
   const bytes = readFileSync(reportPath);
-  const checks = validateBrowserEvidence({ schema_version: 1, assets }, JSON.parse(bytes), assets);
+  const checks = validateBrowserEvidence({ schema_version: 1, assets }, JSON.parse(bytes), assets, { checkCWasm });
   assert.deepEqual(await testedAssets(), assets, 'Build changed while browser tests ran');
   const candidate = join(out, 'downloads/browser-proof.mm');
   const independent = await verify(candidate, join(out, 'independent'));

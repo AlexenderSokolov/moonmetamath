@@ -1,13 +1,19 @@
 import { defineConfig } from '@playwright/test';
+import { existsSync } from 'node:fs';
+import { cWasmAssetPaths } from './scripts/c-wasm-assets.mjs';
 
 const localPort = Number(process.env.MOONMM_WEB_PORT || '4173');
 if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) {
   throw new Error('Invalid MOONMM_WEB_PORT');
 }
 const localOrigin = `http://127.0.0.1:${localPort}`;
+const testCWasm = process.env.MOONMM_TEST_C_WASM === undefined
+  ? existsSync(new URL(cWasmAssetPaths[0], import.meta.url))
+  : process.env.MOONMM_TEST_C_WASM === '1';
 
 export default defineConfig({
   testDir: './tests/web',
+  testIgnore: testCWasm ? [] : ['**/c-wasm.spec.mjs'],
   outputDir: `${process.env.MOONMETAMATH_BROWSER_OUT || './artifacts/browser-v03'}/results`,
   fullyParallel: false,
   workers: 1,
