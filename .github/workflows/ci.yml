@@ -2,6 +2,7 @@ name: Verify MoonMetamath
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -71,7 +72,11 @@ jobs:
           name: verified-site
           path: artifacts/site
           include-hidden-files: true
-      - name: Portable release archive runs without a compiler
+      - name: Verify complete Node 24 release archive with Metamath C WebAssembly
+        if: runner.os == 'Linux'
+        run: node scripts/package.mjs --require-c-wasm --out artifacts/release-node24
+      - name: Portable archive runs on Windows without a compiler
+        if: runner.os == 'Windows'
         run: node scripts/package.mjs
       - name: Independent C checker accepts and rejects known proofs
         run: node scripts/oracle.mjs self-test --out artifacts/ci-oracle-self-test
@@ -81,6 +86,16 @@ jobs:
         run: node scripts/oracle.mjs fixtures --manifest artifacts/ci-four-manifest.json --out artifacts/ci-oracle-databases
       - name: Full independent language boundary comparison
         run: node scripts/oracle.mjs fixtures --engine mmreference --out artifacts/ci-python-fixtures
+      - name: Retain complete Linux-built Node 24 release archive
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-node24-linux
+          path: |
+            artifacts/release-node24/moonmetamath-*-node24.zip
+            artifacts/release-node24/SHA256SUMS.txt
+            artifacts/release-node24/result.json
+          if-no-files-found: error
       - name: Preserve verification evidence
         if: always()
         uses: actions/upload-artifact@v4

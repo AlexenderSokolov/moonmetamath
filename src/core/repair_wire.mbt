@@ -1,5 +1,5 @@
 ///|
-fn repair_labels(value : Json, limit : Int) -> Result[Array[String], MMError] {
+fn repair_labels(value : Json, limit : Int32) -> Result[Array[String], MMError] {
   let items = match value {
     Array(items) if items.length() <= limit => items
     _ =>
@@ -85,7 +85,7 @@ fn repair_optional_string(value : String?) -> Json {
 }
 
 ///|
-fn repair_optional_int(value : Int?) -> Json {
+fn repair_optional_int(value : Int32?) -> Json {
   match value {
     Some(number) => jnumber(number)
     None => Json::null()

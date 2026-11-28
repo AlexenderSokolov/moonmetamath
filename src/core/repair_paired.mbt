@@ -3,7 +3,7 @@ priv struct MMPairedPath {
   id : String
   retained_from_path_id : String?
   session : MMSession
-  checkpoint : Int?
+  checkpoint : Int32?
   checkpoint_stack : RepairStackSummary?
   failure : Json
   failure_base : String?
@@ -18,23 +18,23 @@ priv struct MMPairedAttempt {
   evidence_rule : String?
   mut result_path_id : String?
   mut evidence : String
-  mut rank : Int
+  mut rank : Int32
 }
 
 ///|
 priv struct MMPairedRepair {
   selection : String
-  path_limit : Int
+  path_limit : Int32
   mut paths : Array[MMPairedPath]
   mut attempts : Array[MMPairedAttempt]
-  mut selected_candidate : Int?
+  mut selected_candidate : Int32?
 }
 
 ///|
 fn new_paired_repair(
   session : MMSession,
   selection : String,
-  path_limit : Int,
+  path_limit : Int32,
 ) -> MMPairedRepair {
   {
     selection,
@@ -57,7 +57,7 @@ fn new_paired_repair(
 }
 
 ///|
-fn paired_checkpoint(parent : MMPairedPath, base : String) -> Int? {
+fn paired_checkpoint(parent : MMPairedPath, base : String) -> Int32? {
   if base == "checkpoint" {
     parent.checkpoint
   } else {
@@ -151,7 +151,7 @@ fn paired_reserve(
   repair : MMRepair,
   candidates : Array[MMRepairCandidate],
   parents : Array[MMPairedPath],
-) -> Int {
+) -> Int32 {
   if candidates.length() != 2 {
     return 0
   }
@@ -166,7 +166,7 @@ fn paired_reserve(
 }
 
 ///|
-fn paired_evidence_rank(evidence : String) -> Int {
+fn paired_evidence_rank(evidence : String) -> Int32 {
   match evidence {
     "resolved" => 2
     "repeated" => 0
@@ -177,9 +177,9 @@ fn paired_evidence_rank(evidence : String) -> Int {
 ///|
 fn paired_choice_rank(
   selection : String,
-  progress : Int,
+  progress : Int32,
   evidence : String,
-) -> Int {
+) -> Int32 {
   if progress == 3 {
     10
   } else if selection == "evidence" {
@@ -220,8 +220,8 @@ fn paired_child(
 ///|
 fn retain_paired_paths(
   paired : MMPairedRepair,
-  choices : Array[(Int, MMPairedPath)],
-  round : Int,
+  choices : Array[(Int32, MMPairedPath)],
+  round : Int32,
 ) -> Array[MMPairedPath] {
   let retained : Array[MMPairedPath] = []
   for (_, path) in choices {
@@ -277,7 +277,7 @@ fn retain_paired_paths(
 fn try_paired_repair(
   repair : MMRepair,
   paired : MMPairedRepair,
-  expected_round : Int,
+  expected_round : Int32,
   candidates : Array[MMRepairCandidate],
 ) -> Result[Unit, MMError] {
   if expected_round != repair.rounds + 1 || repair_state(repair) != "open" {
@@ -294,7 +294,7 @@ fn try_paired_repair(
   paired.selected_candidate = None
   paired.attempts = []
   repair.rounds = expected_round
-  let choices : Array[(Int, MMPairedPath)] = []
+  let choices : Array[(Int32, MMPairedPath)] = []
   for index in 0..<candidates.length() {
     let candidate = candidates[index]
     let parent = parents[index]

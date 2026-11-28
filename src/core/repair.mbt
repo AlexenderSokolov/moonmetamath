@@ -12,9 +12,9 @@ struct MMRepair {
   mut session : MMSession
   search : MMRepairSearch?
   paired : MMPairedRepair?
-  mut rounds : Int
-  mut work : Int
-  mut checkpoint : Int?
+  mut rounds : Int32
+  mut work : Int32
+  mut checkpoint : Int32?
   mut failure : Json
   mut stop_reason : String?
 }
@@ -43,7 +43,7 @@ fn repair_tokens(values : Array[String]) -> Json {
 ///|
 fn repair_mismatch(
   hypothesis : String,
-  stack_index : Int,
+  stack_index : Int32,
   expected : Array[String],
   actual : Array[String],
 ) -> Json {
@@ -75,7 +75,7 @@ fn finish_repair_candidate(session : MMSession) -> Bool {
 fn apply_repair_label(
   session : MMSession,
   label : String,
-  index : Int,
+  index : Int32,
 ) -> Result[MMStepEvent, (MMError, Json)] {
   let mut witness = Json::null()
   match
@@ -127,7 +127,7 @@ fn start_repair(
   limits : Limits,
   labels : Array[String],
   search : MMRepairSearch?,
-  paired? : (String, Int),
+  paired? : (String, Int32),
 ) -> Result[MMRepair, MMError] {
   if labels.length() > repair_work_limit {
     return Err(wire_error("InputError", "Repair prefix exceeds work budget"))
@@ -179,7 +179,7 @@ fn repair_state(repair : MMRepair) -> String {
 ///|
 fn submit_repair(
   repair : MMRepair,
-  expected_round : Int,
+  expected_round : Int32,
   base : String,
   labels : Array[String],
 ) -> Result[Unit, MMError] {

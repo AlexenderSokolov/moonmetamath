@@ -1,10 +1,11 @@
 ///|
+#derive(Eq)
 priv enum RepairCondition {
-  StackDepth(Int)
+  StackDepth(Int32)
   FloatingType(String, String)
   EssentialExpression(String, Array[String])
   DisjointPair(String, String, String, String)
-} derive(Eq)
+}
 
 ///|
 priv struct RepairObligation {

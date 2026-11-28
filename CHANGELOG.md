@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 · 2026-11-28
+
+- Add native schema 1 repair and paired search with bounded failure evidence, checkpoints, shared execution budgets, evidence ordering and up to two retained paths.
+- Add exact rule lookup and goal-directed proof planning for the CLI, JSONL and browser workbench.
+- Check exported and local Metamath files with the independent Metamath C checker. The static workbench runs it in a browser worker and includes the WebAssembly build, corresponding source and license.
+- Record proof-search runs for offline replay and independent adjudication. Add MoonBit call-graph scanning, contract checks and change-based verification.
+- Update the pinned MoonBit toolchain to 1.0.0 RC1.
+
 ## 0.8.0 · 2026-11-04
 
 - Add optional `include_report` to `create_goal`, returning its actual verification report without changing the legacy response or public MoonBit signature.

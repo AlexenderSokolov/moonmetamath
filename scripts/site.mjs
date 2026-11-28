@@ -32,6 +32,19 @@ for(const name of ['demo0','miu','hol'])copyFileSync(join(root,`tests/fixtures/u
 copyFileSync(join(root,'tests/fixtures/upstream/set-mm/LICENSE'),join(fixtures,'LICENSE'));
 copyFileSync(join(root,'LICENSE'),join(out,'LICENSE'));
 copy(join(root,'LICENSES'),join(out,'LICENSES'));
-mkdirSync(join(out,'docs'),{recursive:true});copyFileSync(join(root,'docs/THIRD_PARTY.md'),join(out,'docs/THIRD_PARTY.md'));
+mkdirSync(join(out,'docs'),{recursive:true});
+const sourceDocs = 'https://github.com/AlexenderSokolov/moonmetamath/blob/main/';
+const sourceLinks = new Map([
+  ['../tests/fixtures/manifest.json', 'tests/fixtures/manifest.json'],
+  ['../scripts/toolchain.lock.json', 'scripts/toolchain.lock.json'],
+  ['CLI.md#独立-c-检查', 'docs/CLI.md#独立-c-检查'],
+  ['COMPATIBILITY.md', 'docs/COMPATIBILITY.md'],
+  ['../REFERENCES.md', 'REFERENCES.md'],
+]);
+const thirdParty = readFileSync(join(root,'docs/THIRD_PARTY.md'),'utf8')
+  .replace(/\]\(([^)]+)\)/g, (link, target) => sourceLinks.has(target)
+    ? `](${sourceDocs}${sourceLinks.get(target)})`
+    : link);
+writeFileSync(join(out,'docs/THIRD_PARTY.md'), thirdParty);
 writeFileSync(join(out,'index.html'),'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=web/"><title>MoonMetamath</title><a href="web/">Open MoonMetamath proof lab</a>');
 writeFileSync(join(out,'.nojekyll'),'');console.log(`Static site: ${out}`);

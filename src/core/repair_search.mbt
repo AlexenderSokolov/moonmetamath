@@ -4,13 +4,13 @@ let repair_search_round_limit = 4
 ///|
 priv struct RepairStackEntry {
   tokens : Array[String]
-  token_count : Int
+  token_count : Int32
   truncated : Bool
 }
 
 ///|
 priv struct RepairStackSummary {
-  depth : Int
+  depth : Int32
   entries : Array[RepairStackEntry]
 }
 
@@ -58,9 +58,9 @@ priv struct MMRepairCandidate {
 priv struct MMRepairAttempt {
   base : String
   mut status : String
-  mut attempted : Int
-  mut applied : Int
-  mut replay_calls : Int
+  mut attempted : Int32
+  mut applied : Int32
+  mut replay_calls : Int32
   mut failure : Json
   mut finish_reason : String?
   mut skip_reason : String?
@@ -84,7 +84,7 @@ fn new_repair_attempt(base : String) -> MMRepairAttempt {
 priv struct MMRepairSearch {
   mut checkpoint_stack : RepairStackSummary?
   mut attempts : Array[MMRepairAttempt]
-  mut selected_candidate : Int?
+  mut selected_candidate : Int32?
 }
 
 ///|
@@ -98,9 +98,9 @@ fn repair_finish_reason(session : MMSession) -> String? {
 ///|
 priv struct RepairChoice {
   session : MMSession
-  checkpoint : Int
+  checkpoint : Int32
   checkpoint_stack : RepairStackSummary
-  rank : Int
+  rank : Int32
 }
 
 ///|
@@ -109,9 +109,9 @@ fn run_repair_candidate(
   original : MMSession,
   candidate : MMRepairCandidate,
   attempt : MMRepairAttempt,
-  prefix : Int?,
-  reserve? : Int = 0,
-  keep_partial? : Bool = false,
+  prefix : Int32?,
+  reserve~ : Int32 = 0,
+  keep_partial~ : Bool = false,
   observed? : (MMSession, String, MMStepEvent?, Json) -> Unit,
 ) -> RepairChoice? {
   let ceiling = repair_work_limit - reserve
@@ -189,7 +189,7 @@ fn run_repair_candidate(
 ///|
 fn try_repair(
   repair : MMRepair,
-  expected_round : Int,
+  expected_round : Int32,
   candidates : Array[MMRepairCandidate],
 ) -> Result[Unit, MMError] {
   let search = match repair.search {
@@ -226,7 +226,7 @@ fn try_repair(
   search.attempts = candidates.map(candidate => {
     new_repair_attempt(candidate.base)
   })
-  let mut selected : (Int, RepairChoice)? = None
+  let mut selected : (Int32, RepairChoice)? = None
   let mut best_rank = 0
   for index in 0..<candidates.length() {
     let attempt = search.attempts[index]

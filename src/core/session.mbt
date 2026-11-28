@@ -204,7 +204,7 @@ pub fn rewind(
 ///|
 fn rewind_prefix(
   session : MMSession,
-  successful_step_count : Int,
+  successful_step_count : Int32,
   before_step? : () -> Unit,
 ) -> Result[Unit, MMError] {
   let replay = match
@@ -225,7 +225,7 @@ fn rewind_prefix(
 ///|
 fn replay_prefix(
   session : MMSession,
-  successful_step_count : Int,
+  successful_step_count : Int32,
   before_step? : () -> Unit,
 ) -> Result[MMSession, MMError] {
   let target = session.db.statements[session.target_index]

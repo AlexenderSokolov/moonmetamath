@@ -11,8 +11,8 @@ priv struct GoalRule {
 priv struct GoalAlternative {
   label : String
   premises : Array[Array[String]]
-  cost : Int
-  order : Int
+  cost : Int32
+  order : Int32
 }
 
 ///|
@@ -30,19 +30,19 @@ priv struct GoalSearch {
   closed : Map[String, GoalRule]
   expanded_states : Map[String, Bool]
   inspected : Map[String, Bool]
-  mut rule_checks : Int
-  mut expanded : Int
-  mut expansion_limit : Int
-  mut matches : Int
+  mut rule_checks : Int32
+  mut expanded : Int32
+  mut expansion_limit : Int32
+  mut matches : Int32
   mut root_alternatives : Array[GoalAlternative]
   definitions : Map[String, Array[Array[String]]]
 }
 
 ///|
-const GOAL_PATTERN_LIMIT : Int = 131072
+const GOAL_PATTERN_LIMIT : Int32 = 131072
 
 ///|
-const GOAL_RULE_CHECK_LIMIT : Int = 16384
+const GOAL_RULE_CHECK_LIMIT : Int32 = 16384
 
 ///|
 fn count_goal_rule(search : GoalSearch, rule : GoalRule) -> Unit {
@@ -213,11 +213,11 @@ fn match_goal(
   pattern : Array[String],
   value : Array[String],
   subst : Array[(String, Array[String])],
-  typed? : Bool = true,
+  typed~ : Bool = true,
 ) -> Array[Array[(String, Array[String])]] {
   let found : Array[Array[(String, Array[String])]] = []
   let bindings = subst.copy()
-  fn walk(pi : Int, vi : Int) -> Unit {
+  fn walk(pi : Int32, vi : Int32) -> Unit {
     if found.length() >= 4 || search.matches >= GOAL_PATTERN_LIMIT {
       return
     }
@@ -536,7 +536,7 @@ fn goal_definition_bindings(
 fn goal_syntax(
   search : GoalSearch,
   goal : Array[String],
-  depth : Int,
+  depth : Int32,
 ) -> Array[String]? {
   for leaf in search.active {
     if leaf.expression == goal {
@@ -687,8 +687,8 @@ fn goal_alternatives(
       }
     }
   }
-  let scores : Map[String, Int] = Map([])
-  fn score(option : GoalAlternative) -> Int {
+  let scores : Map[String, Int32] = Map([])
+  fn score(option : GoalAlternative) -> Int32 {
     if !search.formula_grammar {
       return option.cost
     }
@@ -729,8 +729,8 @@ fn find_goal_proof(
   search : GoalSearch,
   goal : Array[String],
   stack : Array[Array[String]],
-  depth : Int,
-  root? : Bool = false,
+  depth : Int32,
+  root~ : Bool = false,
 ) -> Array[String]? {
   if stack == [goal] {
     return Some([])
@@ -792,7 +792,7 @@ fn find_goal_proof(
   let mut found : Array[String]? = None
   let ordered : Array[GoalAlternative] = []
   let deferred : Array[GoalAlternative] = []
-  let seen_labels : Map[String, Int] = Map([])
+  let seen_labels : Map[String, Int32] = Map([])
   for option in options {
     let count = seen_labels.get(option.label).unwrap_or(0)
     if count >= (if search.formula_grammar { 3 } else { 1 }) {

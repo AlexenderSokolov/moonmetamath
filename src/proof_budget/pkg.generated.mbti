@@ -2,9 +2,9 @@
 package "AlexenderSokolov/moonmetamath/src/proof_budget"
 
 // Values
-pub fn can_append_tokens(Int, Int, Int) -> Bool
+pub fn can_append_tokens(Int32, Int32, Int32) -> Bool
 
-pub fn charge_work(Int, Int, Int) -> Int
+pub fn charge_work(Int32, Int32, Int32) -> Int32
 
 // Errors
 
