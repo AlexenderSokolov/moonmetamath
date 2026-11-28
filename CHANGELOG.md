@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2 · 2026-11-28
+
+- Stabilize the synthetic deadline regression by checking the whole-process timeout separately from interrupted-phase telemetry. The 600 ms test deadline stays in place.
+- Make automatic GitHub Pages deployment from `main` wait until the exact uploaded artifact is visible in the workflow run before starting deployment.
+
 ## 0.9.1 · 2026-11-28
 
 - Rewrite the README around a runnable proof-planning example and document the browser, CLI, JSONL and Mooncakes entry points.
