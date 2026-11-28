@@ -1,14 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { root } from '../bin/host.mjs';
+import { cWasmDirectory, cWasmManifest, cWasmPayloads, digest as sha256 } from './c-wasm-assets.mjs';
 
 const compilerVersion = '4.0.23';
 const repository = 'metamath/metamath-exe';
 const commit = '9898f5d1bb27045d764dd01672862a1c2a3b4f5e';
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const buildDirectory = resolve(root, 'dist/metamath-wasm');
+const buildDirectory = resolve(root, cWasmDirectory);
 const sourceDirectory = join(buildDirectory, 'source');
 const lock = JSON.parse(readFileSync(join(root, 'tests/fixtures/manifest.json'), 'utf8'));
 const sources = lock.supportFiles.filter(({ source }) => source.repo === repository && source.commit === commit &&
@@ -60,7 +59,7 @@ const archive = spawnSync('tar', ['-czf', join(buildDirectory, 'source.tar.gz'),
   'BUILD.txt', ...sources.map(({ source }) => source.path)], { stdio: 'inherit' });
 if (archive.error || archive.status !== 0) throw archive.error ?? new Error(`Source archive creation exited ${archive.status}`);
 
-const files = Object.fromEntries(['metamath.mjs', 'metamath.wasm', 'source.tar.gz'].map(file => {
+const files = Object.fromEntries(cWasmPayloads.map(file => {
   const bytes = readFileSync(join(buildDirectory, file));
   return [file, { sha256: sha256(bytes), bytes: bytes.length }];
 }));
@@ -69,5 +68,5 @@ const manifest = {
   compiler: detected.stdout.split(/\r?\n/)[0], emcc_args: args, files,
   source_files: Object.fromEntries(sources.map(({ source, sha256: digest }) => [source.path, digest])),
 };
-writeFileSync(join(buildDirectory, 'build.json'), JSON.stringify(manifest, null, 2) + '\n');
+writeFileSync(join(buildDirectory, cWasmManifest), JSON.stringify(manifest, null, 2) + '\n');
 console.log(`Built Metamath C WebAssembly (${files['metamath.wasm'].bytes} bytes) in dist/metamath-wasm.`);

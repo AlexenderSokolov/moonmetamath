@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1 · 2026-11-28
+
+- Rewrite the README around a runnable proof-planning example and document the browser, CLI, JSONL and Mooncakes entry points.
+- Share the Metamath C WebAssembly artifact checks across builds, portable ZIPs and Pages. Include the checker and corresponding source in public asset verification.
+- Keep the current C check and its diagnostics visible when another proof is exported. Add browser and packaging regressions for the affected workflows.
+
 ## 0.9.0 · 2026-11-28
 
 - Add native schema 1 repair and paired search with bounded failure evidence, checkpoints, shared execution budgets, evidence ordering and up to two retained paths.

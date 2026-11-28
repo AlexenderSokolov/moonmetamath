@@ -17,7 +17,7 @@ function render() {
   get('c-check-file-submit').disabled = !selectedFile || !!running;
   get('c-check-result').hidden = !displayed;
   if (!displayed) return;
-  const message = running ? (running === displayed ? '正在独立检查…' : '请等待上一份证明检查结束。') : result ? statusNames[result.status] :
+  const message = running ? '正在独立检查…' : result ? statusNames[result.status] :
     '可在浏览器中发起独立 C 检查。';
   get('c-check-status').textContent = `${displayed.filename} · ${message}`;
   get('c-check-input-source').textContent = displayed.source === 'file' ? '本机文件' : '刚导出的证明';
@@ -45,7 +45,7 @@ function show(input) {
 
 export function registerCCheckExport(blob, filename) {
   latestExport = { blob, filename, source: 'export' };
-  if (!displayed || displayed.source === 'export') show(latestExport);
+  if (!running && (!displayed || displayed.source === 'export')) show(latestExport);
   render();
 }
 

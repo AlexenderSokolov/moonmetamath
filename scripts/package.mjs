@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, copyFileSync, readdirSync, writeFileSync, readFileSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, copyFileSync, readdirSync, writeFileSync, readFileSync, mkdtempSync } from 'node:fs';
 import { join, resolve, relative, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { root, version, run } from './common.mjs';
 import { packageDocs, checkPackageLinks } from './package-docs.mjs';
+import { cWasmDirectory, readCWasm, writeCWasm } from './c-wasm-assets.mjs';
 
 const at = process.argv.indexOf('--out');
 const out = resolve(root, at < 0 ? `artifacts/package-${Date.now()}` : process.argv[at + 1]);
@@ -11,26 +12,6 @@ const requireCWasm = process.argv.includes('--require-c-wasm');
 mkdirSync(out, { recursive: true });
 const stage = join(mkdtempSync(join(out, 'staging-')), `moonmetamath-${version}`);
 mkdirSync(stage, { recursive: true });
-
-function readCWasm(directory, required) {
-  const manifestPath = join(directory, 'build.json');
-  if (!existsSync(manifestPath)) {
-    if (required) throw new Error('Build the static C checker first with node scripts/build-c-wasm.mjs.');
-    return null;
-  }
-  const manifestBytes = readFileSync(manifestPath);
-  const manifest = JSON.parse(manifestBytes);
-  if (manifest.schema_version !== 1) throw new Error('Unrecognized static C checker build manifest.');
-  const files = ['metamath.mjs', 'metamath.wasm', 'source.tar.gz'].map(name => {
-    const bytes = readFileSync(join(directory, name));
-    const expected = manifest.files?.[name];
-    if (bytes.length !== expected?.bytes || createHash('sha256').update(bytes).digest('hex') !== expected.sha256) {
-      throw new Error(`Static C checker file differs from its build manifest: ${name}`);
-    }
-    return [name, bytes];
-  });
-  return { files: [['build.json', manifestBytes], ...files], identity: manifest.files };
-}
 
 function copy(source, destination) {
   mkdirSync(destination, { recursive: true });
@@ -57,12 +38,8 @@ for (const file of [
 for (const name of ['demo0.mm', 'miu.mm', 'hol.mm', 'LICENSE']) {
   copyFile(`tests/fixtures/upstream/set-mm/${name}`);
 }
-const cWasm = readCWasm(join(root, 'dist/metamath-wasm'), requireCWasm);
-if (cWasm) {
-  const destination = join(stage, 'dist/metamath-wasm');
-  mkdirSync(destination, { recursive: true });
-  for (const [name, bytes] of cWasm.files) writeFileSync(join(destination, name), bytes);
-}
+const cWasm = readCWasm(join(root, cWasmDirectory), { required: requireCWasm });
+if (cWasm) writeCWasm(join(stage, cWasmDirectory), cWasm);
 const documentLinks = checkPackageLinks(stage);
 writeFileSync(join(stage, 'USAGE.txt'), `MoonMetamath ${version}\nRequires Node.js 24.\nnode bin/moonmetamath.mjs --help\nnode bin/moonmetamath.mjs verify tests/fixtures/upstream/set-mm/hol.mm\nnode scripts/serve.mjs --port 4173\nBrowser C checking uses dist/metamath-wasm when included. The CLI check-c command uses a separately supplied native Metamath executable.\nDevelopment commands in PROJECT.md require a source checkout.\nSee docs/CLI.md and docs/THIRD_PARTY.md.\n`);
 
@@ -73,7 +50,7 @@ const unpack = mkdtempSync(join(out, 'unpacked-'));
 run(python, ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', zip, unpack]);
 const extracted = join(unpack, `moonmetamath-${version}`);
 checkPackageLinks(extracted);
-const bundledCWasm = readCWasm(join(extracted, 'dist/metamath-wasm'), cWasm !== null);
+const bundledCWasm = readCWasm(join(extracted, cWasmDirectory), { required: cWasm !== null });
 writeFileSync(join(unpack, 'mini.mm'), '$c |- a $. ax $a |- a $. th $p |- a $= ax $.');
 writeFileSync(join(unpack, 'actions.json'), JSON.stringify({ schema_version: 1, actions: [{ operation: 'apply_label', label: 'ax' }, { operation: 'finish' }] }));
 const checks = [];

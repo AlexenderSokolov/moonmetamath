@@ -18,3 +18,17 @@ test('browser evidence rejects a receipt for different assets and skipped mandat
   assert.throws(() => validateBrowserEvidence({ schema_version: 1, assets }, missing, assets), /export/);
   assert.throws(() => validateBrowserEvidence({ schema_version: 1, assets }, { ...results, stats: { ...results.stats, flaky: 1 } }, assets), /flaky|passed/i);
 });
+
+test('new receipts for a site with Wasm require real browser checks of both C workflows', () => {
+  const receipt = { schema_version: 1, assets };
+  assert.throws(() => validateBrowserEvidence(receipt, results, assets, { checkCWasm: true }), /c-wasm-files/);
+  const complete = structuredClone(results);
+  const scenarios = ['c-wasm-files', 'c-wasm-concurrent-export'];
+  for (const id of scenarios) {
+    const spec = structuredClone(results.suites[0].specs[0]);
+    spec.title = id + ': actual browser behavior';
+    complete.suites[0].specs.push(spec);
+  }
+  complete.stats.expected += scenarios.length;
+  assert.deepEqual(validateBrowserEvidence(receipt, complete, assets, { checkCWasm: true }), [...ids, ...scenarios]);
+});

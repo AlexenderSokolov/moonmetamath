@@ -1,9 +1,8 @@
 import {mkdirSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
 import {root,version} from './common.mjs';
-import {readBrowserEvidence,webAssets} from './browser-receipt.mjs';
+import {readBrowserEvidence,publishedWebAssets,hostedAssetHashes,comparePublishedAssets} from './browser-receipt.mjs';
 const args=process.argv.slice(2),option=(key,fallback)=>args.includes(key)?args[args.indexOf(key)+1]:fallback;
 const phase=option('--phase','local'),out=resolve(root,option('--out','artifacts/acceptance-'+Date.now()));mkdirSync(out,{recursive:true});
 if(!['local','publication'].includes(phase))throw new Error('phase must be local or publication');
@@ -41,15 +40,16 @@ try{
   const manifestResponse=await fetch('https://mooncakes.io/api/v0/manifest/AlexenderSokolov/moonmetamath',{signal:AbortSignal.timeout(30000)});if(!manifestResponse.ok)throw new Error('Registry manifest unavailable');
   const registry=await manifestResponse.json();writeFileSync(join(out,'registry-manifest.json'),JSON.stringify(registry,null,2));if(registry.version!==version||registry.latest_version!==version||registry.yanked!==false||registry.build_status!=='success'||registry.has_package!==true)throw new Error('Registry version is not successfully published');
   const response=await fetch('https://alexendersokolov.github.io/moonmetamath/web/',{signal:AbortSignal.timeout(30000)});if(!response.ok||!(await response.text()).includes('MoonMetamath'))throw new Error('Public proof lab unavailable');
-   const assets=webAssets;
   // Windows and Linux compilers format equivalent exponent literals differently.
   // Compare raw deployed bytes with the exact successful CI's uploaded Linux site,
   // never normalize code or accept an unrelated local-platform binary as a match.
   const artifactDir=join(out,'ci-pages-artifact');
   execute('pages-artifact-download','gh',['run','download',String(receipt.ci_run_id),'--repo','AlexenderSokolov/moonmetamath','--name','github-pages','--dir',artifactDir]);
-  execute('pages-artifact-hashes',process.env.PYTHON||'python',['-c','import sys,tarfile,hashlib,json; t=tarfile.open(sys.argv[1]); files={m.name.removeprefix("./"):m for m in t.getmembers() if m.isfile()}; print(json.dumps({p:hashlib.sha256(t.extractfile(files[p]).read()).hexdigest() for p in sys.argv[2:]}))',join(artifactDir,'artifact.tar'),...assets]);
+  execute('pages-artifact-hashes',process.env.PYTHON||'python',['-c','import sys,tarfile,hashlib,json; t=tarfile.open(sys.argv[1]); files={m.name.removeprefix("./"):m for m in t.getmembers() if m.isfile()}; print(json.dumps({p:hashlib.sha256(t.extractfile(files[p]).read()).hexdigest() for p in sys.argv[2:]}))',join(artifactDir,'artifact.tar'),...publishedWebAssets]);
   const expectedHashes=JSON.parse(readFileSync(join(out,'pages-artifact-hashes.stdout.txt'),'utf8'));
-  const hashes=[];for(const path of assets){const response=await fetch('https://alexendersokolov.github.io/moonmetamath/'+path,{signal:AbortSignal.timeout(30000)});if(!response.ok)throw new Error('Public asset unavailable: '+path);const actual=createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex');if(actual!==expectedHashes[path])throw new Error('Public asset differs from exact CI Pages artifact: '+path);hashes.push({path,sha256:actual,expected_source:'successful exact-source CI Pages artifact'});}writeFileSync(join(out,'public-assets.json'),JSON.stringify(hashes,null,2));
+  const actualHashes=await hostedAssetHashes('https://alexendersokolov.github.io/moonmetamath/',{requireCWasm:true});
+  const hashes=comparePublishedAssets(expectedHashes,actualHashes);
+  writeFileSync(join(out,'public-assets.json'),JSON.stringify(hashes,null,2));
  }
 }catch(error){failure=error.message;process.exitCode=1;console.error(failure);}
 const result={schema_version:1,phase,version,pass:failure===null,gates:phase==='local'?['G0','G1','G2','G3','G4']:['G5'],failure,steps,contest_result:'G6 requires actual organizer receipts; never inferred from technical checks'};writeFileSync(join(out,'result.json'),JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result,null,2));
