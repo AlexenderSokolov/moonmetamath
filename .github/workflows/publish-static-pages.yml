@@ -1,0 +1,46 @@
+name: Publish staged Pages site
+run-name: Publish Pages ${{ inputs.site_commit }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      site_commit:
+        description: Exact commit containing the built site under site/
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.site_commit }}
+          path: publication
+          persist-credentials: false
+      - name: Bind the publication to the supplied commit
+        env:
+          SITE_COMMIT: ${{ inputs.site_commit }}
+        run: |
+          [[ "$SITE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git -C publication rev-parse HEAD)" == "$SITE_COMMIT" ]]
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: publication/site
+      - uses: actions/deploy-pages@v4
+        id: deployment
