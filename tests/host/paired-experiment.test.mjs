@@ -112,7 +112,7 @@ test('paired rejudge uses the archived host, MoonBit engine and C after the curr
   const arm = table.find(row => row.startsWith('| progress_one |'));
   assert.equal(arm.split('|').length, header.split('|').length);
   const launcher = join(directory, 'different-checkout');
-  for (const relative of ['bin/paired-runtime.mjs', 'bin/repair-search-journal.mjs', 'scripts/oracle.mjs']) {
+  for (const relative of ['bin/paired-runtime.mjs', 'bin/repair-search-journal.mjs', 'scripts/oracle.mjs', 'web/c-verdict.mjs']) {
     const file = join(launcher, relative);
     await mkdir(dirname(file), { recursive: true });
     await copyFile(join(root, relative), file);
