@@ -3,7 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { root } from '../../bin/host.mjs';
-import { openPairedSolve, pairedDivergence, validatePairedResponse } from '../../bin/paired-policy.mjs';
+import { addWitnessRetryRequirement, observePaired, openPairedSolve, pairedDivergence, validatePairedResponse } from '../../bin/paired-policy.mjs';
 import { solveProof } from '../../bin/proof-solve.mjs';
 import { proofDependencies } from '../../scripts/proof-dependencies.mjs';
 
@@ -82,4 +82,40 @@ test('offline proof graph matches the native stack edge and localizes removal fa
   assert.equal(result.deletions[0].position, 1);
   assert.equal(result.deletions[0].diagnostic.code, 'StackUnderflow');
   assert.equal(result.oracle.status, 'valid');
+});
+
+test('single-path checkpoint alias is rejected before kernel submit and addWitnessRetryRequirement does not mutate input', async () => {
+  const observation = observePaired({
+    view: { goal: ['t', 'c'], active_hypotheses: [], disjoint: [], successful_step_count: 0 },
+    paths: [{
+      path_id: 'p1-0',
+      current_base_id: 'b0',
+      checkpoint_base_id: 'b0',
+      current_stack: { depth: 0, start_index: 0, truncated: false, entries: [] },
+      checkpoint_stack: { depth: 0, start_index: 0, truncated: false, entries: [] },
+      finish_reason: null,
+      failure: { code: 'StackUnderflow', rule: 'finish', action_index: 0 },
+      failure_base: 'current',
+    }],
+    attempts: [],
+  }, [{ label: 'axa', kind: '$a', conclusion: ['t', 'a'], mandatory_hypotheses: [], disjoint: [] },
+      { label: 'finish', kind: '$a', conclusion: ['t', 'c'], mandatory_hypotheses: [], disjoint: [] }], []);
+  assert.throws(() => validatePairedResponse({
+    first_candidate: { path_id: 'p1-0', base: 'current', labels: ['axa'] },
+    second_candidate: { path_id: 'p1-0', base: 'checkpoint', labels: ['axa'] },
+  }, observation), /different action/);
+
+  // Force limitedState trimming and verify original observation is untouched.
+  const largeStack = { depth: 400, start_index: 0, truncated: false,
+    entries: Array.from({ length: 400 }, (_, i) => ({ tokens: ['t', 'x'.repeat(120), String(i)], truncated: false })) };
+  const input = {
+    available_rules: [{ label: 'finish' }],
+    paths: [{ path_id: 'p1-0', current_stack: largeStack, checkpoint_stack: null,
+      failure: { code: 'StackUnderflow', rule: 'finish', action_index: 0 } }],
+    previous_attempts: [],
+  };
+  const beforeLen = input.paths[0].current_stack.entries.length;
+  const wrapped = addWitnessRetryRequirement(input);
+  assert.equal(input.paths[0].current_stack.entries.length, beforeLen);
+  assert.ok(wrapped.paths[0].current_stack.entries.length < beforeLen);
 });

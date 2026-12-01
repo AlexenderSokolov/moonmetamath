@@ -124,7 +124,9 @@ export function pairedDivergence(candidates, state) {
   const [first, second] = candidates;
   const [left, right] = state.attempts ?? [];
   const index = differentStep(first.labels, second.labels);
-  const separateBases = left?.base_id != null && right?.base_id != null ? left.base_id !== right.base_id : !sameBase(first, second);
+  const separateBases = left?.base_id != null && right?.base_id != null
+    ? left.base_id !== right.base_id
+    : !sameBase(first, second, state.paths);
   const executed = left?.attempted > 0 && right?.attempted > 0;
   return {
     submitted_two: true, executed_two: executed,
@@ -174,7 +176,7 @@ export function addWitnessRetryRequirement(observation) {
     throw new Error('Expected one visible seeded witness rule');
   }
   const retry_requirement = { path_id: path.path_id, rule, code };
-  const state = limitedState(observation.paths, observation.previous_attempts, retry_requirement);
+  const state = limitedState(structuredClone(observation.paths), structuredClone(observation.previous_attempts), retry_requirement);
   return { ...observation, ...state, retry_requirement };
 }
 
@@ -206,7 +208,8 @@ export function observePaired(state, rules, previous) {
     finish_reason: path.finish_reason,
     failure: safeFailure(state.view, path.failure),
     ...(['current', 'checkpoint'].includes(path.failure_base) ? { failure_base: path.failure_base } : {}),
-    ...(state.paths.length > 1 ? { current_base_id: path.current_base_id, checkpoint_base_id: path.checkpoint_base_id } : {}),
+    ...(path.current_base_id != null && (state.paths.length > 1 || path.checkpoint_base_id != null)
+      ? { current_base_id: path.current_base_id, checkpoint_base_id: path.checkpoint_base_id } : {}),
   }));
   const attempts = state.attempts.map((attempt, index) => {
     const candidate = previous[index];
@@ -234,7 +237,7 @@ export async function openPairedSolve({ request, bundle, target, selection, path
     paired: { selection, path_limit: pathLimit }, collectRules: false, exportLabel,
   });
   const visibleRules = (await opened.rulesPage({ limit: 0 })).total;
-  return { ...opened, exportLabel, visibleRules, async observe(state, previousCandidates = [], previousRules = [], requestedLabels = [], suppliedPlan) {
+  return { ...opened, exportLabel, visibleRules, async observe(state, previousCandidates = [], previousRules = [], requestedLabels = [], suppliedPlan, profileLabels = []) {
     const used = new Set(previousCandidates.flatMap((candidate, index) =>
       candidate.labels.slice(0, state.attempts[index].attempted)));
     const plan = guided ? suppliedPlan ?? await opened.plan() : null;
@@ -244,7 +247,7 @@ export async function openPairedSolve({ request, bundle, target, selection, path
     }
     const { rules, windows, bytes, excluded_active, excluded_requests } = await retrieveRules(opened, state,
       previousRules.filter(rule => used.has(rule.label)), {
-        legacyWindow, requestedLabels, hints: plan?.subgoals.map(hint => hint.rule), subgoals: [...subgoals.values()],
+        legacyWindow, requestedLabels, profileLabels, hints: plan?.subgoals.map(hint => hint.rule), subgoals: [...subgoals.values()],
       });
     const observation = observePaired({ ...state, view: legacyWindow ? state.view : availableActive(state.view, rules) },
       rules, previousCandidates);

@@ -47,3 +47,34 @@ test('an exact active hypothesis cannot be crowded out by earlier substring hits
   const { value: step } = JSON.parse(await readFile(join(out, 'round-1/execution.json')));
   assert.deepEqual(step.proposal.candidates[0].labels, ['h', 'goal-rule']);
 });
+
+test('guided solve resets status from requested_rules when later rounds submit without completing', async () => {
+  const text = '$c t a b c $. axa $a t a $. axb $a t b $. target $p t c $= ? $.';
+  const parent = await mkdtemp(join(root, 'artifacts', 'proof-solve-'));
+  const out = join(parent, 'run');
+  let round = 0;
+  const result = await solveProof({
+    bundle: { entry: 'reset.mm', sources: [{ source_id: 'reset.mm', text }] },
+    target: 'target', out,
+    paired: { selection: 'evidence', pathLimit: 2 }, guided: true,
+    policy: async observation => {
+      round++;
+      const path_id = observation.paths[0].path_id;
+      const payload = round === 1
+        ? { action: 'request_rules', first_candidate: null, second_candidate: null, request_rules: ['axa'] }
+        : {
+          action: 'submit', request_rules: [],
+          first_candidate: { path_id, base: 'current', labels: ['axa'] },
+          second_candidate: { path_id, base: 'current', labels: ['axb'] },
+        };
+      return {
+        transport: 'official-codex-cli-chatgpt-auth', exit_code: 0, stderr: '', reason: null,
+        stdout: [
+          { type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(payload) } },
+          { type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 5 } },
+        ].map(event => JSON.stringify(event)).join('\n'),
+      };
+    },
+  });
+  assert.equal(result.status, 'not_completed');
+});

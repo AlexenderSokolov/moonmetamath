@@ -20,7 +20,7 @@ const maxRules = 96;
 const maxRuleBytes = 48 * 1024;
 const pageSize = 24;
 
-export const fixedRuleProfiles = new Set(['foundations-24', 'typed-foundations-24', 'typed-recent-8']);
+export const fixedRuleProfiles = new Set(['foundations-24', 'typed-foundations-24', 'typed-recent-8', 'multi-typed-recent-8']);
 
 export async function witnessContextRules(opened, ruleProfile) {
   if (!ruleProfile) return [];
@@ -28,25 +28,43 @@ export async function witnessContextRules(opened, ruleProfile) {
   const goalType = opened.goal[0];
   const activeTypes = new Set(opened.initial?.view.active_hypotheses
     .map(hypothesis => hypothesis.expression[0]).filter(type => type && type !== goalType));
-  const [onlySyntaxType] = activeTypes;
-  const otherPage = ruleProfile !== 'foundations-24' && activeTypes.size === 1
-    ? { typecode: onlySyntaxType, offset: 0, limit: 96 } : { offset: 0, limit: 96 };
-  const [goal, all] = await Promise.all([
-    opened.rulesPage({ typecode: goalType, offset: 0, limit: 96 }),
-    opened.rulesPage(otherPage),
-  ]);
   const assertions = rules => rules.filter(rule => rule.kind === '$a' || rule.kind === '$p');
+  const goal = await opened.rulesPage({ typecode: goalType, offset: 0, limit: 96 });
+  let syntaxRules;
+  if (ruleProfile === 'multi-typed-recent-8' && activeTypes.size >= 1) {
+    const typeList = [...activeTypes];
+    const pages = await Promise.all(typeList.map(typecode => opened.rulesPage({ typecode, offset: 0, limit: 96 })));
+    const buckets = pages.map(page => assertions(page.rules).filter(rule => rule.conclusion[0] !== goalType));
+    syntaxRules = [];
+    const offsets = buckets.map(() => 0);
+    while (syntaxRules.length < 24) {
+      let progressed = false;
+      for (let i = 0; i < buckets.length && syntaxRules.length < 24; i++) {
+        if (offsets[i] < buckets[i].length) {
+          syntaxRules.push(buckets[i][offsets[i]++]);
+          progressed = true;
+        }
+      }
+      if (!progressed) break;
+    }
+  } else {
+    const [onlySyntaxType] = activeTypes;
+    const otherPage = ruleProfile !== 'foundations-24' && activeTypes.size === 1
+      ? { typecode: onlySyntaxType, offset: 0, limit: 96 } : { offset: 0, limit: 96 };
+    const all = await opened.rulesPage(otherPage);
+    syntaxRules = assertions(all.rules).filter(rule => rule.conclusion[0] !== goalType).slice(0, 24);
+  }
   const foundations = [
     ...assertions(goal.rules).slice(0, 24),
-    ...assertions(all.rules).filter(rule => rule.conclusion[0] !== goalType).slice(0, 24),
+    ...syntaxRules,
   ].map(rule => rule.label);
-  if (ruleProfile !== 'typed-recent-8') return foundations;
+  if (ruleProfile !== 'typed-recent-8' && ruleProfile !== 'multi-typed-recent-8') return foundations;
   const recent = await opened.rulesPage({ typecode: goalType, offset: Math.max(0, goal.total - 24), limit: 24 });
   return [...new Set([...foundations, ...assertions(recent.rules).slice(-8).map(rule => rule.label)])];
 }
 
 export async function retrieveRules(opened, state, previous, {
-  legacyWindow = false, requestedLabels = [], hints = [], subgoals = [],
+  legacyWindow = false, requestedLabels = [], profileLabels = [], hints = [], subgoals = [],
 } = {}) {
   const queries = new Map();
   const add = (query, typecode = '', offset = 0) => {
@@ -89,14 +107,17 @@ export async function retrieveRules(opened, state, previous, {
   const exact = new Map();
   const required = new Set();
   const activeLabels = active.map(hyp => hyp.label);
-  const failedLabels = (state.paths ?? [state]).flatMap(path =>
-    typeof path.failure?.rule === 'string' ? [path.failure.rule] : []);
+  const failedLabels = [...new Set([
+    ...(state.paths ?? [state]).map(path => path.failure?.rule),
+    ...(state.attempts ?? []).map(attempt => attempt.failure?.rule),
+  ].filter(label => typeof label === 'string'))];
   const excluded = new Map();
   if (!legacyWindow && opened.rulesExact) {
-    if (activeLabels.length > maxRules) {
+    const preCandidates = new Set([...failedLabels, ...requestedLabels, ...hints, ...activeLabels, ...profileLabels]);
+    if (preCandidates.size > maxRules) {
       for (const label of (await opened.rulesExact([])).mandatory) required.add(label);
     }
-    const exactLabels = [...new Set([...requestedLabels, ...required, ...failedLabels, ...hints, ...activeLabels])];
+    const exactLabels = [...new Set([...required, ...failedLabels, ...requestedLabels, ...hints, ...activeLabels, ...profileLabels])];
     let batch = [];
     let batchBytes = 0;
     let admitted = 0;
@@ -125,7 +146,7 @@ export async function retrieveRules(opened, state, previous, {
       admitted++;
     }
     await collect();
-    for (const label of [...requestedLabels, ...required, ...failedLabels, ...hints, ...activeLabels]) {
+    for (const label of [...required, ...failedLabels, ...requestedLabels, ...hints, ...activeLabels]) {
       const rule = exact.get(label);
       if (rule) retain(rule);
     }
@@ -152,6 +173,10 @@ export async function retrieveRules(opened, state, previous, {
   for (const rule of retrieved) if (subgoals.some(goal => equal(rule.conclusion, goal))) retain(rule);
   // A model can refer to a rule from its previous executed path in the next round.
   for (const rule of previous) retain(rule);
+  for (const label of profileLabels) {
+    const rule = exact.get(label);
+    if (rule) retain(rule);
+  }
   for (const rule of retrieved) retain(rule);
   return {
     rules: [...selected.values()], windows, bytes,
@@ -279,6 +304,7 @@ async function executeSolve({ bundle, target, out, policy, live, paired, guided,
         result = { proposal, status: proposal.candidates.length ? 'proposed' : 'no_direct_candidate' };
       }
       if (result.status === 'proposed') {
+        status = 'not_completed';
         state = await opened.submit(state, result.proposal);
         previousCandidates = result.proposal.candidates;
         const labels = new Set(previousCandidates.flatMap((candidate, attempt) =>

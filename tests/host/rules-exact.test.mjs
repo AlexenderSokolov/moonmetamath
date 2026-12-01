@@ -66,3 +66,39 @@ test('a retained witness rule stays selectable through the bounded rule window',
     await opened.close();
   }
 });
+
+test('static profile labels cannot crowd out mandatory hypotheses or failed witness rules under lookup_limit', async () => {
+  const variables = Array.from({ length: 85 }, (_, index) => `v${index}`);
+  const floats = variables.map((name, index) => `f${index} $f t ${name} $.`).join(' ');
+  const padding = Array.from({ length: 60 }, (_, index) => `prof${index} $a t a $.`).join(' ');
+  const text = `$c t a b c $. $v ${variables.join(' ')} $. ${floats} ${padding} ` +
+    '${ pre $e t a $. witness-rule $a t b $. $} ' +
+    '${ must $e t b $. target $p t c $= ? $. $}';
+  const opened = await openRepairTask(await coreClient(), {
+    bundle: { entry: 'priority.mm', sources: [{ source_id: 'priority.mm', text }] }, target_label: 'target',
+  }, { paired: { selection: 'evidence', path_limit: 2 }, collectRules: false });
+  try {
+    const root = opened.initial.paths[0].path_id;
+    const state = await opened.submit(opened.initial, {
+      candidates: [{ path_id: root, base: 'current', labels: ['witness-rule'] }],
+    });
+    const profileLabels = Array.from({ length: 60 }, (_, index) => `prof${index}`);
+    // Case 1: passing 60 explicit requestedLabels alongside 86 activeLabels exceeds 128 lookup_limit,
+    // so tail mandatory `$e` hypothesis `must` must still be preserved via rulesExact([]).
+    const crowded = await retrieveRules(opened, state, [], { requestedLabels: profileLabels });
+    const crowdedLabels = new Set(crowded.rules.map(rule => rule.label));
+    assert.equal(crowdedLabels.has('must'), true);
+    assert.equal(crowdedLabels.has('witness-rule'), true);
+    // Case 2: static profileLabels have lower priority than mandatory/failed/requested/active labels,
+    // and fill remaining room cleanly.
+    const queried = await retrieveRules(opened, state, [], { profileLabels, requestedLabels: ['prof59'] });
+    const labels = new Set(queried.rules.map(rule => rule.label));
+    assert.equal(labels.has('must'), true);
+    assert.equal(labels.has('witness-rule'), true);
+    assert.equal(labels.has('prof59'), true);
+    assert.equal(labels.has('prof0'), true);
+    assert.ok(queried.rules.length <= 96 && queried.bytes <= 48 * 1024);
+  } finally {
+    await opened.close();
+  }
+});

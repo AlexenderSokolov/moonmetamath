@@ -197,7 +197,16 @@ function retryAttempts(observation, proposal, state) {
     const failure = observation.paths.find(path => path.path_id === candidate.path_id)?.failure;
     const rule = attempt.evidence_rule ?? failure?.rule;
     if (!rule) return [];
-    const action_index = candidate.labels.indexOf(rule);
+    let action_index = -1;
+    if (attempt.evidence === 'repeated' && Number.isInteger(attempt.failure?.action_index) &&
+        candidate.labels[attempt.failure.action_index] === rule) {
+      action_index = attempt.failure.action_index;
+    } else {
+      for (let i = Math.min(attempt.attempted, candidate.labels.length) - 1; i >= 0; i--) {
+        if (candidate.labels[i] === rule) { action_index = i; break; }
+      }
+      if (action_index < 0) action_index = candidate.labels.indexOf(rule);
+    }
     return [{ candidate: index, path_id: candidate.path_id, base: candidate.base, rule,
       action_index: action_index < 0 ? null : action_index, reached: action_index >= 0 && action_index < attempt.attempted,
       outcome: attempt.evidence }];
@@ -223,7 +232,8 @@ async function runTrial({ task, trial, request, out, replayFrom, launch, config,
     let state = opened.initial;
     let previousCandidates = [];
     let previousRules = [];
-    const requested = new Set(await witnessContextRules(opened, config.ruleProfile));
+    const profileLabels = await witnessContextRules(opened, config.ruleProfile);
+    const requested = new Set();
     let seed;
     let replay_calls = 0;
     let model_ms = 0;
@@ -235,12 +245,21 @@ async function runTrial({ task, trial, request, out, replayFrom, launch, config,
       if (state.state !== 'open' || state.attempts[0]?.failure?.code !== task.witness.code ||
           state.paths[0]?.failure?.code !== task.witness.code) throw new Error(`Frozen witness was not reproduced: ${task.id}`);
       seed = snapshot(state);
+      const seededLabels = [...new Set(task.witness.labels.slice(0, state.attempts[0].attempted))];
+      if (opened.rulesExact && seededLabels.length) {
+        const fetched = [];
+        for (let offset = 0; offset < seededLabels.length; offset += 32) {
+          const response = await opened.rulesExact(seededLabels.slice(offset, offset + 32));
+          fetched.push(...response.rules);
+        }
+        previousRules = fetched;
+      }
     }
     const { budget } = config;
     for (let i = 0; i < budget.calls && state.state === 'open'; i++) {
       const startedRound = performance.now();
       const round = state.next_round;
-      const input = await opened.observe(state, previousCandidates, previousRules, [...requested]);
+      const input = await opened.observe(state, previousCandidates, previousRules, [...requested], undefined, profileLabels);
       if (config.focused && i === 0) input.observation = addWitnessRetryRequirement(input.observation);
       const localStage = launch.study ? `call-${i + 1}` : `round-${round}`;
       const localRound = join(directory, localStage);

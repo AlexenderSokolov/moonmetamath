@@ -18,6 +18,53 @@ export function distinctSecondaryAttempt(attempt, paths) {
     attempt.base_id !== primary.current_base_id && attempt.base_id !== primary.checkpoint_base_id);
 }
 
+function traceAlternativeLineage(row) {
+  const alternatives = new Set();
+  const continued = [];
+  let alternative_completed = false;
+  let alternative_c_valid = false;
+  for (const round of row.rounds) {
+    const paths = round.observation.paths ?? [];
+    const [primary, second] = paths;
+    const secondId = second?.path_id;
+    const secondIsDistinct = Boolean(second && primary && second.current_base_id != null &&
+      primary.current_base_id != null && second.current_base_id !== primary.current_base_id &&
+      second.current_base_id !== primary.checkpoint_base_id);
+    const attempts = round.result?.attempts ?? [];
+    const next = new Set(alternatives);
+    const carryable = new Set(alternatives);
+    if (secondIsDistinct) carryable.add(secondId);
+    for (const [index, attempt] of attempts.entries()) {
+      if (!attempt.attempted) continue;
+      const directlyUsedSecond = secondId === attempt.path_id;
+      const distinctBase = distinctSecondaryAttempt(attempt, paths);
+      // A trial child's checkpoint is the very base used to create it, so
+      // reaching either state still includes the credited alternative base.
+      const isDescendant = alternatives.has(attempt.path_id);
+      if (!directlyUsedSecond && !isDescendant) continue;
+      const selected = round.result.selected_candidate === index;
+      const completed = selected && round.result.state === 'candidate';
+      const c_valid = completed && row.c_status === 'valid';
+      continued.push({ round: round.round, candidate: index, path_id: attempt.path_id, base: attempt.base,
+        reached_from_second: directlyUsedSecond, distinct_base: distinctBase, selected, c_valid });
+      if (distinctBase || isDescendant) {
+        if (attempt.result_path_id) next.add(attempt.result_path_id);
+        if (distinctBase) carryable.add(attempt.path_id);
+        alternative_completed ||= completed;
+        alternative_c_valid ||= c_valid;
+      }
+    }
+    for (const path of round.result?.paths ?? []) {
+      if (path.retained_from_path_id && (next.has(path.retained_from_path_id) || carryable.has(path.retained_from_path_id))) {
+        next.add(path.path_id);
+      }
+    }
+    alternatives.clear();
+    for (const id of next) alternatives.add(id);
+  }
+  return { continued, alternative_completed, alternative_c_valid };
+}
+
 function summarize(rows, rounds = rows.flatMap(row => row.rounds)) {
   const stats = {
     trials: rows.length, verified: 0, status_counts: {}, executor_calls: 0, replay_calls: 0,
@@ -32,6 +79,7 @@ function summarize(rows, rounds = rows.flatMap(row => row.rounds)) {
     stats.executor_calls += row.executor_calls;
     stats.replay_calls += row.replay_calls;
     stats.trial_elapsed_ms += row.elapsed_ms;
+    if (traceAlternativeLineage(row).alternative_completed) stats.completed_on_alternative++;
   }
   stats.verified = stats.status_counts.verified ?? 0;
   for (const round of rounds) {
@@ -61,10 +109,6 @@ function summarize(rows, rounds = rows.flatMap(row => row.rounds)) {
     if (round.result?.state === 'open' && round.result.paths.length === 2) stats.retained_two++;
     if (round.result?.attempts.some(attempt => distinctSecondaryAttempt(attempt, round.observation.paths))) {
       stats.tried_alternative_path++;
-      const selected = round.result.attempts[round.result.selected_candidate];
-      if (round.result.state === 'candidate' && selected && distinctSecondaryAttempt(selected, round.observation.paths)) {
-        stats.completed_on_alternative++;
-      }
     }
   }
   return stats;
@@ -108,11 +152,8 @@ function firstRankingFlip(row) {
 }
 
 function witnessTrial(row) {
-  const alternatives = new Set();
   const retried = [];
-  const continued = [];
   const ranking = [];
-  let alternative_c_valid = false;
   for (const round of row.rounds) {
     for (const trace of round.retry_attempts ?? []) {
       retried.push({ round: round.round, ...trace });
@@ -121,32 +162,8 @@ function witnessTrial(row) {
       const { progress_candidate, actual_candidate } = round.ranking;
       ranking.push({ round: round.round, progress_candidate, actual_candidate });
     }
-    const second = round.observation.paths[1]?.path_id;
-    const attempts = round.result?.attempts ?? [];
-    const next = new Set(alternatives);
-    for (const [index, attempt] of attempts.entries()) {
-      if (!attempt.attempted) continue;
-      const directlyUsedSecond = second === attempt.path_id;
-      const distinctBase = distinctSecondaryAttempt(attempt, round.observation.paths);
-      // A trial child's checkpoint is the very base used to create it, so
-      // reaching either state still includes the credited alternative base.
-      const isDescendant = alternatives.has(attempt.path_id);
-      if (!directlyUsedSecond && !isDescendant) continue;
-      const selected = round.result.selected_candidate === index;
-      const c_valid = selected && round.result.state === 'candidate' && row.c_status === 'valid';
-      continued.push({ round: round.round, candidate: index, path_id: attempt.path_id, base: attempt.base,
-        reached_from_second: directlyUsedSecond, distinct_base: distinctBase, selected, c_valid });
-      if (distinctBase || isDescendant) {
-        if (attempt.result_path_id) next.add(attempt.result_path_id);
-        alternative_c_valid ||= c_valid;
-      }
-    }
-    for (const path of round.result?.paths ?? []) {
-      if (next.has(path.retained_from_path_id)) next.add(path.path_id);
-    }
-    alternatives.clear();
-    for (const id of next) alternatives.add(id);
   }
+  const { continued, alternative_c_valid } = traceAlternativeLineage(row);
   return { task_id: row.task_id, repeat: row.repeat, arm: row.arm, c_status: row.c_status,
     retried, ranking, continued, alternative_c_valid };
 }
@@ -221,7 +238,7 @@ function markdown(summary, rows, pairs, witnessTrials) {
         .map(attempt => `${attempt.round} ${attempt.rule} ${attempt.outcome}`).join('、') || '—';
       const flips = trial.ranking.map(item => `${item.round} ${item.progress_candidate + 1} → ${item.actual_candidate + 1}`)
         .join('、') || '—';
-      const used = trial.continued.filter(item => item.reached_from_second);
+      const used = trial.continued.filter(item => item.distinct_base);
       lines.push(`| ${trial.task_id} | ${trial.repeat} | ${trial.arm} | ${reached} | ${flips} | ${used.length}／${used.filter(item => item.selected).length} | ${trial.alternative_c_valid ? '是' : '否'} |`);
     }
   }

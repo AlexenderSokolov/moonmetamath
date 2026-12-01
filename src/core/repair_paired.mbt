@@ -326,12 +326,20 @@ fn try_paired_repair(
       reserve=if index == 0 { reserve } else { 0 },
       keep_partial=true,
       observed=fn(session, label, event, failure) {
-        if result.evidence == "not_attempted" &&
+        if (
+            result.evidence == "not_attempted" ||
+            result.evidence == "different_instance"
+          ) &&
           parent.obligation is Some(previous) &&
           label == previous.rule {
-          result.evidence = review_repair_obligation(
+          let next_evidence = review_repair_obligation(
             previous, session, event, failure,
           )
+          if result.evidence == "not_attempted" ||
+            next_evidence == "resolved" ||
+            next_evidence == "repeated" {
+            result.evidence = next_evidence
+          }
         }
       },
     )

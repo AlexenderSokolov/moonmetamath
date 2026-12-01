@@ -93,3 +93,53 @@ test "paired wire retains a usable second path across rounds" {
   assert_true(field_string(second, "state") is Ok("candidate"))
   assert_true(field_int(second, "work_used") is Ok(4))
 }
+
+///|
+test "paired obligation evidence upgrades from different_instance to resolved or repeated in the same batch" {
+  let text = "$c wff |- a b c $. $v x $. fx $f wff x $. " +
+    "wa $a wff a $. wb $a wff b $. " +
+    "pa $a |- a $. pb $a |- b $. " +
+    "${ h $e |- x $. use $a |- x $. $} " +
+    "${ g1 $e |- b $. g2 $e |- a $. finish $a |- c $. $} " +
+    "target $p |- c $= ? $."
+  let session = session_fixture(text, "target")
+  let paired = new_paired_repair(session, "evidence", 2)
+  let repair : MMRepair = {
+    session,
+    mode: Paired(paired),
+    rounds: 0,
+    work: 0,
+    checkpoint: None,
+    failure: None,
+    stop_reason: None,
+  }
+  // Round 1 seeds EssentialMismatch on `use` expecting `|- a` (with `x = a`, stack top `|- b`).
+  assert_true(
+    try_paired_repair(repair, paired, 1, [
+      { base: "current", path_id: Some("p0"), labels: ["wa", "pb", "use"], },
+    ])
+    is Ok(_),
+  )
+  let root_id = paired.paths[0].id
+  assert_true(paired.paths[0].obligation is Some(_))
+  // Round 2 from checkpoint (empty stack):
+  // Candidate 0 invokes `use` first on `x = b` (different_instance), then on `x = a` (resolved) and completes.
+  // Candidate 1 invokes `use` first on `x = b` (different_instance), then fails `use` on `x = a` with `pb` (repeated).
+  assert_true(
+    try_paired_repair(repair, paired, 2, [
+      {
+        base: "checkpoint",
+        path_id: Some(root_id),
+        labels: ["wb", "pb", "use", "wa", "pa", "use", "finish"],
+      },
+      {
+        base: "checkpoint",
+        path_id: Some(root_id),
+        labels: ["wb", "pb", "use", "wa", "pb", "use"],
+      },
+    ])
+    is Ok(_),
+  )
+  assert_eq(paired.attempts[0].evidence, "resolved")
+  assert_eq(paired.attempts[1].evidence, "repeated")
+}

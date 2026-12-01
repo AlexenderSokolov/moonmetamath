@@ -246,3 +246,135 @@ test('paired report arm summary excludes primary checkpoint aliases from alterna
   assert.equal(distinctSummary.arms.evidence_two.tried_alternative_path, 1);
   assert.equal(distinctSummary.arms.evidence_two.completed_on_alternative, 1);
 });
+
+test('multi-typed-recent-8 balances multiple syntax typecodes for HOL and multi-type NF corpora', async () => {
+  const rule = (label, type) => ({ label, kind: '$a', conclusion: [type, 'x'] });
+  const queries = [];
+  const opened = {
+    goal: ['|-', 'x'],
+    initial: {
+      view: {
+        active_hypotheses: [
+          { expression: ['type', 'al'] },
+          { expression: ['var', 'x'] },
+          { expression: ['term', 'A'] },
+        ],
+      },
+    },
+    async rulesPage(page) {
+      queries.push(page);
+      if (page.typecode === 'type') return { total: 2, rules: [rule('hb', 'type'), rule('ht', 'type')] };
+      if (page.typecode === 'var') return { total: 0, rules: [] };
+      if (page.typecode === 'term') return { total: 30, rules: Array.from({ length: 30 }, (_, i) => rule(`term-${i}`, 'term')) };
+      if (page.offset === 96) return { total: 120, rules: Array.from({ length: 24 }, (_, i) => ({ label: `thm-${96 + i}`, kind: '$p', conclusion: ['|-', 'x'] })) };
+      return { total: 120, rules: Array.from({ length: 96 }, (_, i) => ({ label: `thm-${i}`, kind: '$p', conclusion: ['|-', 'x'] })) };
+    },
+  };
+  const labels = await witnessContextRules(opened, 'multi-typed-recent-8');
+  assert.ok(labels.includes('hb') && labels.includes('ht'));
+  assert.ok(labels.includes('term-0') && labels.includes('term-21'));
+  assert.equal(labels.includes('term-22'), false);
+  assert.ok(labels.includes('thm-119'));
+  assert.equal(labels.length, 24 + 24 + 8);
+});
+
+test('paired report tracks cross-round alternative completions, held lineage after 0-progress failure, and excludes aliases in markdown', () => {
+  const arms = ['progress_one', 'evidence_one', 'progress_two', 'evidence_two'];
+  const crossRoundRow = arm => ({
+    task_id: 'cross-0', repeat: 1, arm, status: 'verified', c_status: 'valid',
+    executor_calls: 4, replay_calls: 0, elapsed_ms: 20,
+    rounds: [
+      {
+        round: 2,
+        observation: {
+          retry_requirement: { path_id: 'p1-0', rule: 'r', code: 'StackUnderflow' },
+          paths: [
+            { path_id: 'p1-0', current_base_id: 'b0', checkpoint_base_id: 'b1' },
+            { path_id: 'p1-1', current_base_id: 'b2', checkpoint_base_id: 'b1' },
+          ],
+        },
+        proposal: {
+          candidates: [
+            { path_id: 'p1-1', base: 'checkpoint', labels: ['alias'] },
+            { path_id: 'p1-1', base: 'current', labels: ['alt'] },
+          ],
+        },
+        result: {
+          state: 'open', selected_candidate: 1,
+          paths: [
+            { path_id: 'p2-1', current_base_id: 'b3', checkpoint_base_id: 'b2' },
+            { path_id: 'p2-hold-1', retained_from_path_id: 'p1-1', current_base_id: 'b2', checkpoint_base_id: 'b1' },
+          ],
+          attempts: [
+            { path_id: 'p1-1', base_id: 'b1', base: 'checkpoint', attempted: 1, evidence: 'not_attempted', result_path_id: null },
+            { path_id: 'p1-1', base_id: 'b2', base: 'current', attempted: 1, evidence: 'resolved', result_path_id: 'p2-1' },
+          ],
+        },
+      },
+      {
+        round: 3,
+        observation: {
+          paths: [
+            { path_id: 'p2-1', current_base_id: 'b3', checkpoint_base_id: 'b2' },
+            { path_id: 'p2-hold-1', current_base_id: 'b2', checkpoint_base_id: 'b1' },
+          ],
+        },
+        proposal: { candidates: [{ path_id: 'p2-1', base: 'current', labels: ['done'] }] },
+        result: {
+          state: 'candidate', selected_candidate: 0, paths: [],
+          attempts: [{ path_id: 'p2-1', base_id: 'b3', base: 'current', attempted: 1, evidence: 'unavailable', result_path_id: 'p3-0' }],
+        },
+      },
+    ],
+  });
+  const rows = arms.map(crossRoundRow);
+  const { summary, witnessTrials, report } = pairedReport(rows, arms, 'offline');
+  assert.equal(summary.arms.evidence_two.completed_on_alternative, 1);
+  assert.equal(witnessTrials.find(t => t.arm === 'evidence_two').alternative_c_valid, true);
+  // Markdown witness table column 6 must count only distinct_base (1/1), not primary-checkpoint alias (2/1).
+  const rowLine = report.split('\n').filter(line => line.startsWith('| cross-0 | 1 | evidence_two |')).at(-1);
+  assert.match(rowLine, /\| 1／1 \| 是 \|$/);
+
+  // Held path lineage survives a 0-progress failure on a distinct secondary path.
+  const heldRow = arm => ({
+    task_id: 'held-0', repeat: 1, arm, status: 'verified', c_status: 'valid',
+    executor_calls: 4, replay_calls: 0, elapsed_ms: 20,
+    rounds: [
+      {
+        round: 2,
+        observation: {
+          retry_requirement: { path_id: 'p1-0', rule: 'r', code: 'StackUnderflow' },
+          paths: [
+            { path_id: 'p1-0', current_base_id: 'b0', checkpoint_base_id: 'b1' },
+            { path_id: 'p1-1', current_base_id: 'b2', checkpoint_base_id: 'b1' },
+          ],
+        },
+        proposal: { candidates: [{ path_id: 'p1-1', base: 'current', labels: ['bad'] }] },
+        result: {
+          state: 'open', selected_candidate: null,
+          paths: [
+            { path_id: 'p2-hold-0', retained_from_path_id: 'p1-0', current_base_id: 'b0', checkpoint_base_id: 'b1' },
+            { path_id: 'p2-hold-1', retained_from_path_id: 'p1-1', current_base_id: 'b2', checkpoint_base_id: 'b1' },
+          ],
+          attempts: [{ path_id: 'p1-1', base_id: 'b2', base: 'current', attempted: 1, evidence: 'repeated', result_path_id: null }],
+        },
+      },
+      {
+        round: 3,
+        observation: {
+          paths: [
+            { path_id: 'p2-hold-1', current_base_id: 'b2', checkpoint_base_id: 'b1' },
+          ],
+        },
+        proposal: { candidates: [{ path_id: 'p2-hold-1', base: 'current', labels: ['done'] }] },
+        result: {
+          state: 'candidate', selected_candidate: 0, paths: [],
+          attempts: [{ path_id: 'p2-hold-1', base_id: 'b2', base: 'current', attempted: 1, evidence: 'resolved', result_path_id: 'p3-0' }],
+        },
+      },
+    ],
+  });
+  const heldReport = pairedReport(arms.map(heldRow), arms, 'offline');
+  assert.equal(heldReport.summary.arms.evidence_two.completed_on_alternative, 1);
+  assert.equal(heldReport.witnessTrials.find(t => t.arm === 'evidence_two').alternative_c_valid, true);
+});
