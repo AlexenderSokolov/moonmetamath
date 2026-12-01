@@ -1,23 +1,27 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
-import { hostname } from 'node:os';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { coreClient, root } from './host.mjs';
 import { LIMITS } from './ai-policy.mjs';
-import { codexPolicy, decodeCodexReceipt } from './ai-transport.mjs';
+import { codexPolicy, DEFAULT_MODEL } from './ai-transport.mjs';
+import {
+  classifyModelReceipt, dispatchJournaledModel, modelStoppageGuard, normalizeOracleStatus,
+} from './experiment-common.mjs';
+import { fixedRuleProfiles, witnessContextRules } from './proof-solve.mjs';
 import { snapshot } from './repair-experiment.mjs';
-import { captureModel, checkCandidate, measureUsage } from './repair-search-experiment.mjs';
+import { captureModel, checkCandidate } from './repair-search-experiment.mjs';
 import { PAIRED_INSTRUCTIONS, PAIRED_RESPONSE_SCHEMA, openPairedSolve, pairedDivergence, validatePairedResponse } from './paired-policy.mjs';
 import { FOCUSED_WITNESS_INSTRUCTIONS, FOCUSED_WITNESS_POLICY,
   addWitnessRetryRequirement, validateFocusedWitnessResponse } from './paired-policy.mjs';
 import * as guidedPolicy from './paired-policy.mjs';
 import { immutableOutput, publishPairedRejudge, publishPairedRun, readPairedSource, runArchivedPaired } from './paired-runtime.mjs';
 import { completedForComparison, distinctSecondaryAttempt, pairedReport } from './paired-report.mjs';
-import { getRecord, hashBytes, hashJson, isAlive, putRecord, takeRun } from './repair-search-journal.mjs';
+import { getRecord, hashBytes, hashJson, putRecord, takeRun } from './repair-search-journal.mjs';
 
-const model = 'gpt-6.1-sol';
+export { witnessContextRules };
+
+const model = DEFAULT_MODEL;
 const modelBudget = { calls: 3, call_timeout_ms: LIMITS.call_timeout_ms, cumulative_ms: LIMITS.task_timeout_ms };
 const coreBudget = { rounds: 4, labels_per_batch: LIMITS.max_actions_per_call, executor_calls: 1024 };
 const arms = {
@@ -41,31 +45,6 @@ const guidedArms = {
   guided: { selection: 'progress', pathLimit: 1, guided: true },
 };
 const writeJson = (path, value) => immutableOutput(path, JSON.stringify(value, null, 2) + '\n');
-
-const fixedRuleProfiles = new Set(['foundations-24', 'typed-foundations-24', 'typed-recent-8']);
-
-export async function witnessContextRules(opened, ruleProfile) {
-  if (!ruleProfile) return [];
-  if (!fixedRuleProfiles.has(ruleProfile)) throw new Error('Invalid witness rule profile');
-  const goalType = opened.goal[0];
-  const activeTypes = new Set(opened.initial?.view.active_hypotheses
-    .map(hypothesis => hypothesis.expression[0]).filter(type => type && type !== goalType));
-  const [onlySyntaxType] = activeTypes;
-  const otherPage = ruleProfile !== 'foundations-24' && activeTypes.size === 1
-    ? { typecode: onlySyntaxType, offset: 0, limit: 96 } : { offset: 0, limit: 96 };
-  const [goal, all] = await Promise.all([
-    opened.rulesPage({ typecode: goalType, offset: 0, limit: 96 }),
-    opened.rulesPage(otherPage),
-  ]);
-  const assertions = rules => rules.filter(rule => rule.kind === '$a' || rule.kind === '$p');
-  const foundations = [
-    ...assertions(goal.rules).slice(0, 24),
-    ...assertions(all.rules).filter(rule => rule.conclusion[0] !== goalType).slice(0, 24),
-  ].map(rule => rule.label);
-  if (ruleProfile !== 'typed-recent-8') return foundations;
-  const recent = await opened.rulesPage({ typecode: goalType, offset: Math.max(0, goal.total - 24), limit: 24 });
-  return [...new Set([...foundations, ...assertions(recent.rules).slice(-8).map(rule => rule.label)])];
-}
 
 function studyConfiguration(study, witness_policy, ruleProfile) {
   if (study === 'guided-qualification') {
@@ -143,20 +122,13 @@ async function reusedRecord(path, value, subject) {
 }
 
 function decodeReply(raw, observation, validate) {
-  const usage = measureUsage(raw);
-  if (raw.timed_out) return { status: 'timeout', usage };
-  let value;
-  try { value = decodeCodexReceipt(raw).response; }
-  catch {
-    return { status: raw.reason || raw.exit_code !== 0 ? 'transport_error' : 'invalid_response', usage };
-  }
-  const raw_candidates = Number(!!value?.first_candidate) + Number(!!value?.second_candidate);
-  try {
-    const proposal = validate(value, observation);
-    return proposal.request_rules ? { status: 'requested_rules', usage, raw_candidates, request_rules: proposal.request_rules } :
-      { status: 'proposed', usage, raw_candidates, proposal };
-  }
-  catch (error) { return { status: 'invalid_batch', usage, raw_candidates, error: error.message }; }
+  return classifyModelReceipt(raw, value => validate(value, observation), {
+    includeInvalidBatchError: true,
+    extractMeta: value => ({ raw_candidates: Number(!!value?.first_candidate) + Number(!!value?.second_candidate) }),
+    onValid: (proposal, { usage, meta }) => proposal.request_rules
+      ? { status: 'requested_rules', usage, ...meta, request_rules: proposal.request_rules }
+      : { status: 'proposed', usage, ...meta, proposal },
+  });
 }
 
 async function modelRound({ dispatch_id, context, directory, archive, policy, validate, timeout_ms, checkpoint, saveUnconfirmed }) {
@@ -170,19 +142,18 @@ async function modelRound({ dispatch_id, context, directory, archive, policy, va
     if (!policy) throw new Error('Resume with the frozen --with-model and --codex-js CLI_JS');
     await mkdir(directory, { recursive: true });
     await reusedRecord(join(directory, 'input.json'), context, 'dispatch input');
-    await checkpoint('before_dispatch', { dispatch_id });
-    await putRecord(dispatchFile, expected);
-    await checkpoint('after_dispatch', { dispatch_id });
     dispatch = expected;
-    let raw;
-    try { raw = await captureModel(policy, context.observation, timeout_ms); }
-    catch (error) {
-      if (error.code === 'MODEL_TEARDOWN_UNCONFIRMED') await saveUnconfirmed(error.workerPid);
-      throw error;
-    }
-    await checkpoint('before_reply', { dispatch_id });
-    await putRecord(join(directory, 'reply.json'), { dispatch_sha256: hashJson(dispatch), raw });
-    await checkpoint('after_reply', { dispatch_id });
+    await dispatchJournaledModel({
+      dispatchFile,
+      replyFile: join(directory, 'reply.json'),
+      dispatchRecord: dispatch,
+      writeReply: raw => putRecord(join(directory, 'reply.json'), { dispatch_sha256: hashJson(dispatch), raw }),
+      capture: () => captureModel(policy, context.observation, timeout_ms),
+      checkpoint,
+      checkpointContext: { dispatch_id },
+      saveUnconfirmed,
+      emitBeforeReply: true,
+    });
   } else {
     const savedInput = await getRecord(join(source, 'input.json'));
     requireSame(context, savedInput, 'archived observation and rule windows');
@@ -325,12 +296,7 @@ async function runTrial({ task, trial, request, out, replayFrom, launch, config,
     let c_status = 'not_run';
     if (state.state === 'candidate') {
       checked = await checkCandidate(opened, state, directory, launch.identity.oracle, archive, checkpoint, exportLabel);
-      c_status = checked.oracle.status;
-      if (c_status === 'error') {
-        const raw = JSON.parse(await readFile(join(directory, checked.oracle.directory, 'result.json')));
-        if (/ETIMEDOUT/.test(raw.error ?? '')) c_status = 'timeout';
-      }
-      if (launch.study && ['error', 'not_available'].includes(c_status)) c_status = 'checker_error';
+      c_status = await normalizeOracleStatus(checked.oracle, directory, { collapseErrors: Boolean(launch.study) });
       status = c_status === 'valid' ? 'verified' : `oracle_${c_status}`;
     } else if (state.stop_reason) status = state.stop_reason;
     const output = join(directory, 'record.json');
@@ -352,19 +318,6 @@ async function runTrial({ task, trial, request, out, replayFrom, launch, config,
   } finally {
     await opened.close();
   }
-}
-
-async function modelGuard(out) {
-  const directory = join(out, 'model-stops');
-  await mkdir(directory, { recursive: true });
-  for (const file of await readdir(directory)) {
-    if (!file.endsWith('.json')) continue;
-    const guard = await getRecord(join(directory, file));
-    if (guard.host !== hostname() || isAlive(guard.pid)) {
-      throw new Error(`Previous model termination remains unconfirmed: ${guard.host} PID ${guard.pid}`);
-    }
-  }
-  return pid => putRecord(join(directory, `${randomUUID()}.json`), { pid, host: hostname() });
 }
 
 export function studyQualification(study, rows, witness_policy) {
@@ -402,7 +355,7 @@ export function studyQualification(study, rows, witness_policy) {
   }
 }
 
-const witnessPolicyFiles = ['bin/paired-policy.mjs', 'bin/proof-solve.mjs', 'bin/ai-policy.mjs', 'bin/ai-transport.mjs'];
+const witnessPolicyFiles = ['bin/paired-policy.mjs', 'bin/proof-solve.mjs', 'bin/ai-policy.mjs', 'bin/ai-transport.mjs', 'bin/experiment-common.mjs'];
 const witnessFileIdentity = files => Object.fromEntries(witnessPolicyFiles.map(file => [file, files[file]]));
 
 async function qualifyFormalLaunch(gates, witness_policy, formalTasks, modelIdentity) {
@@ -487,7 +440,7 @@ export async function executePublishedPairedRun(source, { out = source, replayFr
   const launch = replayFrom ? await publishPairedRejudge(out, sourceLaunch, frozen.cohort) : sourceLaunch;
   const release = await takeRun(out);
   try {
-    const saveUnconfirmed = await modelGuard(out);
+    const saveUnconfirmed = await modelStoppageGuard(out);
     await mkdir(join(out, 'task-contexts'), { recursive: true });
     const request = await coreClient();
     const byTask = new Map(tasks.map(task => [task.id, task]));

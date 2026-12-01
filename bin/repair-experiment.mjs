@@ -6,10 +6,11 @@ import { coreClient, root } from './host.mjs';
 import { loadTasks } from './ai-experiment.mjs';
 import { loadRepairTasks } from './repair-tasks.mjs';
 import { LIMITS, REPAIR_INSTRUCTIONS, REPAIR_RESPONSE_SCHEMA, observeRepair, validateRepairResponse, usageComplete, isTokenCount } from './ai-policy.mjs';
-import { codexPolicy, decodeCodexReceipt } from './ai-transport.mjs';
+import { codexPolicy, decodeModelReceipt, DEFAULT_MODEL } from './ai-transport.mjs';
+import { measureUsage, modelStoppageGuard, normalizeOracleStatus } from './experiment-common.mjs';
 import { immutableOutput, importArchivedRuntime, publishPairedRejudge, publishPairedRun, readArchivedSource } from './paired-runtime.mjs';
 import { getRecord, readOptional, takeRun } from './repair-search-journal.mjs';
-import { modelStoppageGuard, solveModelRound, writeSolveRecord } from './solve-archive.mjs';
+import { solveModelRound, writeSolveRecord } from './solve-archive.mjs';
 import { verify } from '../scripts/oracle.mjs';
 
 export const REPAIR_ARMS = Object.freeze({
@@ -185,7 +186,7 @@ export async function runRepairCase(request, task, arm, directory, policy, repla
       else {
         const { raw } = round;
         try {
-          record.policy = { ...decodeCodexReceipt(raw), duration_ms: raw.duration_ms };
+          record.policy = { ...decodeModelReceipt(raw), duration_ms: raw.duration_ms };
           try { proposal = validateRepairResponse(record.policy.response, observation); }
           catch { record.status = 'invalid_batch'; }
         } catch (error) {
@@ -382,7 +383,7 @@ export async function executePublishedRepair({ source, out, replay, cli, onProgr
   if (!replay && live && (!cli || sha256(await readFile(cli)) !== launch.cli_sha256)) throw new Error('Use the frozen --codex-js to resume this repair run');
   const policy = !replay && live ? codexPolicy({ cli, model: launch.model, instructions: launch.prompt,
     responseSchema: launch.response_schema, captureReceipt: true }) : undefined;
-  const { captureModel, checkCandidate, measureUsage } = await import('./repair-search-experiment.mjs');
+  const { captureModel, checkCandidate } = await import('./repair-search-experiment.mjs');
   const declaration = { ...launch, run_mode: replay ? 'rejudge' : 'source', transport: replay ? 'rejudge' : launch.source_transport,
     repair_tasks: repair.map(taskIdentity), original_tasks: original.map(taskIdentity) };
   const release = await takeRun(out);
@@ -404,11 +405,7 @@ export async function executePublishedRepair({ source, out, replay, cli, onProgr
           capture: policy && (observed => captureModel(policy, observed, LIMITS.call_timeout_ms)),
           check: async (opened, state) => {
             const checked = await checkCandidate(opened, state, directory, launch.identity.oracle, archive, checkpoint);
-            let c_status = checked.oracle.status;
-            if (['error', 'not_available'].includes(c_status)) {
-              const raw = await readJson(join(directory, checked.oracle.directory, 'result.json'));
-              c_status = /ETIMEDOUT/.test(raw.error ?? '') ? 'timeout' : 'checker_error';
-            }
+            const c_status = await normalizeOracleStatus(checked.oracle, directory, { collapseErrors: true });
             return { ...checked, c_status };
           } };
         const row = await runRepairCase(request, task, arm, directory, null, null, journal);
@@ -487,7 +484,7 @@ export async function repairMain(args) {
   }
   if (!options.has('--out') || (live && (!options.has('--codex-js') || options.has('--rejudge'))) ||
       (!live && (options.has('--codex-js') || options.has('--model')))) throw new Error(help);
-  const model = live ? options.get('--model') ?? 'gpt-6.1-sol' : undefined;
+  const model = live ? options.get('--model') ?? DEFAULT_MODEL : undefined;
   const out = resolve(options.get('--out'));
   const cli = options.get('--codex-js');
   let summary;

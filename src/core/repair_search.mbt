@@ -61,7 +61,7 @@ priv struct MMRepairAttempt {
   mut attempted : Int32
   mut applied : Int32
   mut replay_calls : Int32
-  mut failure : Json
+  mut failure : MMRepairFailure?
   mut finish_reason : String?
   mut skip_reason : String?
 }
@@ -74,7 +74,7 @@ fn new_repair_attempt(base : String) -> MMRepairAttempt {
     attempted: 0,
     applied: 0,
     replay_calls: 0,
-    failure: Json::null(),
+    failure: None,
     finish_reason: None,
     skip_reason: None,
   }
@@ -112,7 +112,7 @@ fn run_repair_candidate(
   prefix : Int32?,
   reserve~ : Int32 = 0,
   keep_partial~ : Bool = false,
-  observed? : (MMSession, String, MMStepEvent?, Json) -> Unit,
+  observed? : (MMSession, String, MMStepEvent?, MMRepairFailure?) -> Unit,
 ) -> RepairChoice? {
   let ceiling = repair_work_limit - reserve
   let needed = prefix.unwrap_or(0) + 1
@@ -130,7 +130,7 @@ fn run_repair_candidate(
         Ok(session) => session
         Err(err) => {
           attempt.status = "replay_failed"
-          attempt.failure = diagnostic_json(err)
+          attempt.failure = Some(ReplayDiagnostic(err))
           return None
         }
       }
@@ -150,7 +150,7 @@ fn run_repair_candidate(
     match apply_repair_label(trial, label, index) {
       Ok(event) => {
         if observed is Some(record) {
-          record(trial, label, Some(event), Json::null())
+          record(trial, label, Some(event), None)
         }
         attempt.applied = attempt.applied + 1
         if finish_repair_candidate(trial) {
@@ -160,9 +160,9 @@ fn run_repair_candidate(
       }
       Err((err, failure)) => {
         if observed is Some(record) {
-          record(trial, label, None, failure)
+          record(trial, label, None, Some(failure))
         }
-        attempt.failure = failure
+        attempt.failure = Some(failure)
         attempt.status = if is_resource_limit(err.code) {
           "resource_limit"
         } else {
@@ -192,10 +192,9 @@ fn try_repair(
   expected_round : Int32,
   candidates : Array[MMRepairCandidate],
 ) -> Result[Unit, MMError] {
-  let search = match repair.search {
-    Some(search) => search
-    None =>
-      return Err(wire_error("InputError", "repair_try requires search mode"))
+  let search = match repair.mode {
+    Search(search) => search
+    _ => return Err(wire_error("InputError", "repair_try requires search mode"))
   }
   if expected_round != repair.rounds + 1 || repair_state(repair) != "open" {
     return Err(
@@ -220,7 +219,7 @@ fn try_repair(
   }
   repair.rounds = repair.rounds + 1
   repair.checkpoint = None
-  repair.failure = Json::null()
+  repair.failure = None
   search.checkpoint_stack = None
   search.selected_candidate = None
   search.attempts = candidates.map(candidate => {
@@ -243,7 +242,7 @@ fn try_repair(
       attempt,
       prefix,
     )
-    if repair.failure is Null {
+    if repair.failure is None {
       repair.failure = attempt.failure
     }
     if attempt.status == "replay_failed" {

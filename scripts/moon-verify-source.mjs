@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { root, toolchain } from './common.mjs';
+import { resolveZ3Path, root, toolchain } from './common.mjs';
 import { hashBytes, hashJson } from '../bin/repair-search-journal.mjs';
 
 const moduleFiles = ['moon.mod', 'moon.mod.json'];
@@ -126,8 +126,8 @@ export async function moonRuntime() {
   const home = defaults.env.MOON_HOME;
   const compiler = join(home, 'bin', process.platform === 'win32' ? 'moonc.exe' : 'moonc');
   const env = cleanEnvironment(defaults.env);
-  const cachedZ3 = join(root, '.references', 'proof-z3-4.15.3', 'z3-4.15.3-x64-win', 'bin', 'z3.exe');
-  if (!env.Z3PATH && process.platform === 'win32' && existsSync(cachedZ3)) env.Z3PATH = cachedZ3;
+  const z3Path = resolveZ3Path(null, env);
+  if (z3Path) env.Z3PATH = z3Path;
   const core = join(home, 'lib', 'core', 'moon.mod');
   const info = await Promise.all([
     execute(defaults.moon, ['version'], { cwd: root, env }),
@@ -139,7 +139,7 @@ export async function moonRuntime() {
   if (moonVersion.status !== 0 || !moonVersion.stdout.trim().startsWith(`moon ${lock.moon}`) ||
       compilerVersion.status !== 0 || (compilerVersion.stdout + compilerVersion.stderr).trim() !== lock.compiler ||
       !coreManifest.includes(`version = "${lock.core}"`)) throw new Error('MoonBit tooling does not match scripts/toolchain.lock.json.');
-  const solverRun = await execute(env.Z3PATH ?? 'z3', ['--version'], { cwd: root, env, timeout: 10000 });
+  const solverRun = await execute(env.Z3PATH || 'z3', ['--version'], { cwd: root, env, timeout: 10000 });
   const solver = solverRun.status === 0 ? { version: solverRun.stdout.trim(),
     sha256: env.Z3PATH ? hashBytes(await readFile(env.Z3PATH)) : null } : null;
   const identity = { moon: lock.moon, moon_sha256, compiler: lock.compiler, compiler_sha256, core: lock.core,

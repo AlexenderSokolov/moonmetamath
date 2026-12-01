@@ -99,3 +99,47 @@ pub fn search_rules(
   }
   Ok({ rules, total, offset, })
 }
+
+///|
+priv struct MMExactRulesResolution {
+  target_hypotheses : Array[String]
+  entries : Array[(String, MMRule?)]
+  mandatory : Array[String]
+}
+
+///|
+fn resolve_exact_rules(
+  db : MMDatabase,
+  target_label : String,
+  labels : Array[String],
+) -> Result[MMExactRulesResolution, MMError] {
+  if labels.any(label => label.is_empty()) ||
+    labels.fold(init=0, (bytes, label) => bytes + label.length()) > 48 * 1024 {
+    return Err(
+      wire_error("InputError", "Expected bounded nonempty rule labels"),
+    )
+  }
+  let session = match start_proof(db, target_label, default_limits()) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let target = db.statements[session.target_index]
+  let entries : Array[(String, MMRule?)] = []
+  let mandatory : Array[String] = []
+  let seen : Map[String, Bool] = Map([])
+  for label in labels {
+    if seen.contains(label) {
+      continue
+    }
+    seen[label] = true
+    if target.hypotheses.contains(label) {
+      mandatory.push(label)
+    }
+    let resolved = match checked_label(session, label) {
+      Err(_) => None
+      Ok(decl) => Some(describe_rule(db, decl))
+    }
+    entries.push((label, resolved))
+  }
+  Ok({ target_hypotheses: target.hypotheses, entries, mandatory, })
+}

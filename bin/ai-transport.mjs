@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { POLICY_INSTRUCTIONS, RESPONSE_SCHEMA, usageComplete } from './ai-policy.mjs';
 
-export function codexInvocation({cli, directory, model='gpt-6.1-sol',env=process.env}) {
+export const DEFAULT_MODEL = 'gpt-6.1-sol';
+
+export function codexInvocation({cli, directory, model=DEFAULT_MODEL,env=process.env}) {
   if(!cli)throw new Error('Pass --codex-js with the installed official Codex CLI JavaScript entry');
   const cleanEnv={...env};
   for(const key of Object.keys(cleanEnv))if(/(?:API_KEY|TOKEN|SECRET|PASSWORD)$/i.test(key)||['OPENAI_BASE_URL','OPENAI_API_BASE','OPENAI_ORG_ID','OPENAI_ORGANIZATION','OPENAI_PROJECT_ID'].includes(key))delete cleanEnv[key];
@@ -49,7 +51,12 @@ export function decodeCodexReceipt(receipt) {
   return parseCodexEvents(receipt.stdout.split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)));
 }
 
-export function codexPolicy({cli,model='gpt-6.1-sol',env=process.env,instructions=POLICY_INSTRUCTIONS,responseSchema=RESPONSE_SCHEMA,captureReceipt=false}) {
+export function decodeModelReceipt(receipt) {
+  if (receipt?.transport === 'official-codex-cli-chatgpt-auth') return decodeCodexReceipt(receipt);
+  throw new Error(`Unsupported model receipt transport: ${receipt?.transport ?? 'unknown'}`);
+}
+
+export function codexPolicy({cli,model=DEFAULT_MODEL,env=process.env,instructions=POLICY_INSTRUCTIONS,responseSchema=RESPONSE_SCHEMA,captureReceipt=false}) {
   const secrets=Object.entries(env).filter(([key,value])=>/(API_KEY|TOKEN|SECRET|PASSWORD)$/i.test(key)&&value&&value.length>=6).map(([,value])=>value);
   const redact=text=>secrets.reduce((s,value)=>s.split(value).join('[REDACTED]'),String(text)).replace(/https?:\/\/[^\s/@:]+:[^\s/@]+@[^\s]+/g,'[REDACTED_URL]');
   return async (observation,{signal,timeout_ms=120000,onSpawn}={})=>{

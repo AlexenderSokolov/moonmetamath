@@ -14,49 +14,28 @@ priv struct RepairObligation {
 }
 
 ///|
-fn complete_repair_tokens(witness : Json, field : String) -> Array[String]? {
-  guard json_field(witness, field) is Some(value) else { return None }
-  guard json_field(value, "truncated") is Some(False) else { return None }
-  guard json_field(value, "tokens") is Some(Array(items)) else { return None }
-  guard field_int(value, "token_count") == Ok(items.length()) else {
-    return None
-  }
-  let tokens : Array[String] = []
-  for item in items {
-    guard item is String(token) else { return None }
-    tokens.push(token)
-  }
-  Some(tokens)
+fn is_unclipped_tokens(values : Array[String]) -> Bool {
+  values.length() <= 64 && !values.any(token => token.length() > 256)
 }
 
 ///|
-fn repair_obligation(failure : Json) -> RepairObligation? {
-  guard json_field(failure, "rule_truncated") is Some(False) else {
+fn repair_obligation(failure : MMRepairFailure?) -> RepairObligation? {
+  guard failure is Some(StepFailure(code, rule, _, _, witness)) else {
     return None
   }
-  guard field_string(failure, "rule") is Ok(rule) else { return None }
-  guard json_field(failure, "witness") is Some(witness) else { return None }
-  let condition = match field_string(failure, "code") {
-    Ok("StackUnderflow") => {
-      guard field_int(witness, "required_stack_depth") is Ok(depth) else {
-        return None
-      }
-      guard field_int(witness, "actual_stack_depth") is Ok(_) else {
-        return None
-      }
+  if rule.length() > 256 {
+    return None
+  }
+  let condition = match (code, witness) {
+    ("StackUnderflow", Some(StackUnderflowWitness(depth, _))) =>
       StackDepth(depth)
-    }
-    Ok("EssentialMismatch" | "TypecodeMismatch" as code) => {
-      guard json_field(witness, "hypothesis_truncated") is Some(False) else {
-        return None
-      }
-      guard field_string(witness, "hypothesis") is Ok(hypothesis) else {
-        return None
-      }
-      guard complete_repair_tokens(witness, "actual") is Some(_) else {
-        return None
-      }
-      guard complete_repair_tokens(witness, "expected") is Some(expected) else {
+    (
+      "EssentialMismatch"
+      | "TypecodeMismatch",
+      Some(MismatchWitness(hypothesis, _, expected, actual)),
+    ) => {
+      guard hypothesis.length() <= 256 else { return None }
+      guard is_unclipped_tokens(actual) && is_unclipped_tokens(expected) else {
         return None
       }
       if code == "EssentialMismatch" {
@@ -66,11 +45,11 @@ fn repair_obligation(failure : Json) -> RepairObligation? {
         FloatingType(hypothesis, typecode)
       }
     }
-    Ok("DisjointViolation") => {
-      guard complete_repair_tokens(witness, "expected") is Some([left, right]) else {
-        return None
-      }
-      guard complete_repair_tokens(witness, "actual") is Some([x, y]) else {
+    ("DisjointViolation", Some(DisjointWitness(left, right, x, y, _))) => {
+      guard left.length() <= 256 &&
+        right.length() <= 256 &&
+        x.length() <= 256 &&
+        y.length() <= 256 else {
         return None
       }
       DisjointPair(left, right, x, y)
@@ -133,7 +112,7 @@ fn review_repair_obligation(
   previous : RepairObligation,
   session : MMSession,
   event : MMStepEvent?,
-  failure : Json,
+  failure : MMRepairFailure?,
 ) -> String {
   match event {
     Some(step) =>

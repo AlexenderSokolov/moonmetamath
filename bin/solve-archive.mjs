@@ -1,10 +1,11 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
-import { hostname } from 'node:os';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { captureWithTeardownGuard, modelStoppageGuard } from './experiment-common.mjs';
 import { root } from './host.mjs';
 import { importArchivedRuntime, publishPairedRejudge, publishPairedRun, readArchivedSource } from './paired-runtime.mjs';
-import { getRecord, hashBytes, hashJson, isAlive, putRecord } from './repair-search-journal.mjs';
+import { getRecord, hashBytes, hashJson, putRecord } from './repair-search-journal.mjs';
+
+export { modelStoppageGuard };
 
 const kind = 'proof-solve';
 const entry = 'bin/proof-solve.mjs';
@@ -49,19 +50,6 @@ export async function writeSolveRecord(file, value, archiveFile) {
   } else await putRecord(file, value);
 }
 
-export async function modelStoppageGuard(out) {
-  const directory = join(out, 'model-stops');
-  await mkdir(directory, { recursive: true });
-  for (const name of await readdir(directory)) {
-    if (!name.endsWith('.json')) continue;
-    const guard = await getRecord(join(directory, name));
-    if (guard.host !== hostname() || isAlive(guard.pid)) {
-      throw new Error(`Previous model termination remains unconfirmed: ${guard.host} PID ${guard.pid}`);
-    }
-  }
-  return pid => putRecord(join(directory, `${randomUUID()}.json`), { pid, host: hostname() });
-}
-
 export async function solveModelRound(directory, { observation, timeout_ms, dispatch, archive,
   checkpoint = noCheckpoint, saveUnconfirmed }) {
   // Persist intent before any provider action. A missing result after intent is an unknown
@@ -81,12 +69,7 @@ export async function solveModelRound(directory, { observation, timeout_ms, disp
   if (storedRaw) return { raw: storedRaw };
   if (archive || saved) return { completion_unknown: true };
   await checkpoint('after_dispatch', { directory });
-  let raw;
-  try { raw = await dispatch(); }
-  catch (error) {
-    if (error.code === 'MODEL_TEARDOWN_UNCONFIRMED' && saveUnconfirmed) await saveUnconfirmed(error.workerPid);
-    throw error;
-  }
+  const raw = await captureWithTeardownGuard(dispatch, saveUnconfirmed);
   await writeSolveRecord(file('reply.json'), raw);
   await checkpoint('after_reply', { directory });
   return { raw };

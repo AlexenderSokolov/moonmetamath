@@ -6,18 +6,44 @@ import { coreClient, readBundle } from './host.mjs';
 import { openRepairTask, requireFrozenCandidate, snapshot } from './repair-experiment.mjs';
 import { LIMITS, observeSearchRepair, SEARCH_REPAIR_INSTRUCTIONS, SEARCH_REPAIR_RESPONSE_SCHEMA,
   validateSearchRepairResponse } from './ai-policy.mjs';
-import { codexPolicy, decodeCodexReceipt } from './ai-transport.mjs';
+import { codexPolicy, DEFAULT_MODEL } from './ai-transport.mjs';
+import { classifyModelReceipt, modelStoppageGuard } from './experiment-common.mjs';
 import { captureModel, checkCandidate, readModel } from './repair-search-experiment.mjs';
 import { getRecord, hashBytes, hashJson, publish, takeRun } from './repair-search-journal.mjs';
-import { modelStoppageGuard, openSolveArchive, runArchivedSolve, solveModelRound,
+import { openSolveArchive, runArchivedSolve, solveModelRound,
   startSolveArchive, writeSolveRecord } from './solve-archive.mjs';
 import { cVerifierIdentity, verify } from '../scripts/oracle.mjs';
 
-const model = 'gpt-6.1-sol';
+const model = DEFAULT_MODEL;
 const rounds = 3;
 const maxRules = 96;
 const maxRuleBytes = 48 * 1024;
 const pageSize = 24;
+
+export const fixedRuleProfiles = new Set(['foundations-24', 'typed-foundations-24', 'typed-recent-8']);
+
+export async function witnessContextRules(opened, ruleProfile) {
+  if (!ruleProfile) return [];
+  if (!fixedRuleProfiles.has(ruleProfile)) throw new Error('Invalid witness rule profile');
+  const goalType = opened.goal[0];
+  const activeTypes = new Set(opened.initial?.view.active_hypotheses
+    .map(hypothesis => hypothesis.expression[0]).filter(type => type && type !== goalType));
+  const [onlySyntaxType] = activeTypes;
+  const otherPage = ruleProfile !== 'foundations-24' && activeTypes.size === 1
+    ? { typecode: onlySyntaxType, offset: 0, limit: 96 } : { offset: 0, limit: 96 };
+  const [goal, all] = await Promise.all([
+    opened.rulesPage({ typecode: goalType, offset: 0, limit: 96 }),
+    opened.rulesPage(otherPage),
+  ]);
+  const assertions = rules => rules.filter(rule => rule.kind === '$a' || rule.kind === '$p');
+  const foundations = [
+    ...assertions(goal.rules).slice(0, 24),
+    ...assertions(all.rules).filter(rule => rule.conclusion[0] !== goalType).slice(0, 24),
+  ].map(rule => rule.label);
+  if (ruleProfile !== 'typed-recent-8') return foundations;
+  const recent = await opened.rulesPage({ typecode: goalType, offset: Math.max(0, goal.total - 24), limit: 24 });
+  return [...new Set([...foundations, ...assertions(recent.rules).slice(-8).map(rule => rule.label)])];
+}
 
 export async function retrieveRules(opened, state, previous, {
   legacyWindow = false, requestedLabels = [], hints = [], subgoals = [],
@@ -225,23 +251,25 @@ async function executeSolve({ bundle, target, out, policy, live, paired, guided,
         modelMs += raw?.duration_ms ?? 0;
         if (completion_unknown) result = { status: 'completion_unknown', usage: null };
         else if (paired) {
-          result = { status: raw.timed_out ? 'timeout' : 'invalid_response' };
-          try {
-            const { response, usage } = decodeCodexReceipt(raw);
-            result = { status: 'invalid_batch', usage: usage ?? null };
-            const validation = recoverOverlap ? {
-              recoverOverlap: candidates => recoverOverlap(candidates, state.paths),
-            } : undefined;
-            const proposal = guided ? pairedPolicy.validateGuidedResponse(response, observation, validation) :
-              pairedPolicy.validatePairedResponse(response, observation, validation);
-            if (proposal.request_rules) {
-              requestedLabels = [...new Set([...requestedLabels, ...proposal.request_rules])];
-              result = { status: 'requested_rules', usage: usage ?? null, request_rules: proposal.request_rules };
-            } else {
+          const validation = recoverOverlap ? {
+            recoverOverlap: candidates => recoverOverlap(candidates, state.paths),
+          } : undefined;
+          result = classifyModelReceipt(raw, response => (guided
+            ? pairedPolicy.validateGuidedResponse(response, observation, validation)
+            : pairedPolicy.validatePairedResponse(response, observation, validation)), {
+            transportErrorOnNonZero: false,
+            includeReason: true,
+            preserveTimeoutDecode: true,
+            onValid: (proposal, { decoded }) => {
+              const usage = decoded.usage ?? null;
+              if (proposal.request_rules) {
+                requestedLabels = [...new Set([...requestedLabels, ...proposal.request_rules])];
+                return { status: 'requested_rules', usage, request_rules: proposal.request_rules };
+              }
               const { candidates, recovery } = proposal;
-              result = { status: 'proposed', usage: usage ?? null, proposal: { candidates }, ...(recovery ? { recovery } : {}) };
-            }
-          } catch (error) { result.reason = error.message; }
+              return { status: 'proposed', usage, proposal: { candidates }, ...(recovery ? { recovery } : {}) };
+            },
+          });
         } else result = readModel({ raw }, observation);
       } else if (guided) {
         result = { proposal: { candidates: plan.candidates }, planning: plan,

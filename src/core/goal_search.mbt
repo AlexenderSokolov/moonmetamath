@@ -1,4 +1,32 @@
 ///|
+priv struct GrammarProfile {
+  formula_typecode : String
+  primary_anchor : String
+  equivalence_anchor : String
+}
+
+///|
+fn default_grammar_profile() -> GrammarProfile {
+  { formula_typecode: "wff", primary_anchor: ":", equivalence_anchor: "<->", }
+}
+
+///|
+fn expr_key(expr : Array[String]) -> String {
+  // Metamath tokens are printable ASCII excluding whitespace, so space-joined
+  // strings are injective and avoid JSON array serialization in hot loops.
+  expr.join(" ")
+}
+
+///|
+fn stack_key(goal : Array[String], stack : Array[Array[String]]) -> String {
+  let parts : Array[String] = [expr_key(goal), stack.length().to_string()]
+  for entry in stack {
+    parts.push(expr_key(entry))
+  }
+  parts.join("\n")
+}
+
+///|
 priv struct GoalRule {
   decl : MMDecl
   premises : Array[MMDecl]
@@ -11,7 +39,7 @@ priv struct GoalRule {
 priv struct GoalAlternative {
   label : String
   premises : Array[Array[String]]
-  cost : Int32
+  mut cost : Int32
   order : Int32
 }
 
@@ -20,6 +48,7 @@ priv struct GoalSearch {
   rules : Array[GoalRule]
   active : Array[MMDecl]
   target : MMDecl
+  profile : GrammarProfile
   visiting : Map[String, Bool]
   solved : Map[String, Array[String]]
   alternatives : Map[String, Array[GoalAlternative]]
@@ -114,10 +143,12 @@ fn goal_search(session : MMSession) -> GoalSearch {
       grammars[key] = productions
     }
   }
+  let profile = default_grammar_profile()
   {
     rules: priority,
     active,
     target,
+    profile,
     visiting: Map([]),
     solved: Map([]),
     alternatives: Map([]),
@@ -125,7 +156,7 @@ fn goal_search(session : MMSession) -> GoalSearch {
     failed: Map([]),
     grammars,
     formula_grammar: active.any(hyp => {
-      hyp.kind == "$f" && hyp.expression[0] == "wff"
+      hyp.kind == "$f" && hyp.expression[0] == profile.formula_typecode
     }),
     closed: Map([]),
     expanded_states: Map([]),
@@ -237,9 +268,8 @@ fn match_goal(
       return
     }
     let typecode = rule.variables[variable.unwrap()].1
-    let has_grammar = typed &&
-      typecode == "wff" &&
-      search.grammars.contains(typecode)
+    let is_formula = typecode == search.profile.formula_typecode
+    let has_grammar = typed && is_formula && search.grammars.contains(typecode)
     if goal_binding(bindings, token) is Some(bound) {
       let end = vi + bound.length()
       if end <= value.length() && value[vi:end] == bound[:] {
@@ -258,7 +288,7 @@ fn match_goal(
       if has_grammar &&
         (
           !grammar_shape(search, typecode, body) ||
-          (typecode == "wff" && !balanced_goal_body(body))
+          (is_formula && !balanced_goal_body(body))
         ) {
         continue
       }
@@ -429,17 +459,21 @@ fn goal_definition_bindings(
       part.push(token)
     }
   }
-  if !prefix.contains("<->") && !suffix.contains("<->") && !prefix.contains(":") {
+  let primary = search.profile.primary_anchor
+  let equiv = search.profile.equivalence_anchor
+  if !prefix.contains(equiv) &&
+    !suffix.contains(equiv) &&
+    !prefix.contains(primary) {
     return result
   }
   if prefix.length() + suffix.length() <= 4 {
     return result
   }
-  let key = jstrings(prefix).stringify() + ":" + jstrings(suffix).stringify()
+  let key = expr_key(prefix) + "\n" + expr_key(suffix)
   if search.definitions.get(key) is Some(previous) {
     return previous
   }
-  let anchor = if prefix.contains(":") { ":" } else { "<->" }
+  let anchor = if prefix.contains(primary) { primary } else { equiv }
   let forward = prefix.contains(anchor)
   let mut tried = 0
   // Prefer a definition or a rule with a concrete side over generic identities.
@@ -456,7 +490,7 @@ fn goal_definition_bindings(
       !expression.contains(anchor) {
       continue
     }
-    if anchor == "<->" && rule.decl.kind != "$a" {
+    if anchor == equiv && rule.decl.kind != "$a" {
       continue
     }
     let split = expression.search(anchor).unwrap()
@@ -474,7 +508,7 @@ fn goal_definition_bindings(
         search.matches >= GOAL_PATTERN_LIMIT {
         break
       }
-      if anchor == "<->" && cut != split + 1 {
+      if anchor == equiv && cut != split + 1 {
         break
       }
       let fixed : Array[String] = if forward {
@@ -519,9 +553,9 @@ fn goal_definition_bindings(
           let tokens = full[prefix.length():ending].to_owned()
           if !result.contains(tokens) {
             result.push(tokens)
-            let key = jstrings(full).stringify()
-            if !search.closed.contains(key) {
-              search.closed[key] = rule
+            let closed_key = expr_key(full)
+            if !search.closed.contains(closed_key) {
+              search.closed[closed_key] = rule
             }
           }
         }
@@ -548,11 +582,11 @@ fn goal_syntax(
     search.expanded >= search.expansion_limit {
     return None
   }
-  let key = jstrings(goal).stringify()
+  let key = expr_key(goal)
   if search.solved.get(key) is Some(proof) {
     return Some(proof)
   }
-  let bounded_key = key + ":" + depth.to_string()
+  let bounded_key = key + "\n" + depth.to_string()
   if search.syntax_failed.contains(bounded_key) || search.visiting.contains(key) {
     return None
   }
@@ -687,34 +721,31 @@ fn goal_alternatives(
       }
     }
   }
-  let scores : Map[String, Int32] = Map([])
-  fn score(option : GoalAlternative) -> Int32 {
-    if !search.formula_grammar {
-      return option.cost
-    }
-    let mut cost = option.cost
-    for premise in option.premises {
-      if premise[0] != search.target.expression[0] {
-        continue
-      }
-      let key = jstrings(premise).stringify()
-      let adjustment = match scores.get(key) {
-        Some(value) => value
-        None => {
-          let value = match search.closed.get(key) {
-            Some(rule) => if rule.decl.kind == "$a" { 200 } else { 40 }
-            None => 0
-          }
-          scores[key] = value
-          value
+  if search.formula_grammar {
+    let scores : Map[String, Int32] = Map([])
+    for option in options {
+      for premise in option.premises {
+        if premise[0] != search.target.expression[0] {
+          continue
         }
+        let key = expr_key(premise)
+        let adjustment = match scores.get(key) {
+          Some(value) => value
+          None => {
+            let value = match search.closed.get(key) {
+              Some(rule) => if rule.decl.kind == "$a" { 200 } else { 40 }
+              None => 0
+            }
+            scores[key] = value
+            value
+          }
+        }
+        option.cost -= adjustment
       }
-      cost -= adjustment
     }
-    cost
   }
   options.sort_by((left, right) => {
-    let difference = score(left) - score(right)
+    let difference = left.cost - right.cost
     if difference == 0 {
       left.order - right.order
     } else {
@@ -762,18 +793,18 @@ fn find_goal_proof(
     goal.length() > 128 {
     return None
   }
-  let key = jstrings(goal).stringify()
+  let key = expr_key(goal)
   if stack.is_empty() && search.solved.get(key) is Some(proof) {
     return Some(proof)
   }
   if search.visiting.contains(key) {
     return None
   }
-  let failure_key = key + ":" + depth.to_string()
+  let failure_key = key + "\n" + depth.to_string()
   if stack.is_empty() && search.failed.contains(failure_key) {
     return None
   }
-  let options_key = key + ":" + Json::array(stack.map(jstrings)).stringify()
+  let options_key = stack_key(goal, stack)
   if !open_goal_state(search, if stack.is_empty() { key } else { options_key }) {
     return None
   }
@@ -887,29 +918,32 @@ fn exact_summary_stack(summary : RepairStackSummary?) -> Array[Array[String]]? {
 fn goal_plan_json(repair : MMRepair) -> Json {
   let search = goal_search(repair.session)
   let bases : Array[(String?, String, Array[Array[String]])] = []
-  if repair.paired is Some(paired) {
-    let known = paired_bases(paired.paths)
-    let seen : Map[String, Bool] = Map([])
-    for path in paired.paths {
-      let current = paired_base_id(known, path, "current")
-      if !seen.contains(current) {
-        seen[current] = true
-        bases.push((Some(path.id), "current", path.session.stack))
-      }
-      if exact_summary_stack(path.checkpoint_stack) is Some(stack) {
-        let checkpoint = paired_base_id(known, path, "checkpoint")
-        if !seen.contains(checkpoint) {
-          seen[checkpoint] = true
-          bases.push((Some(path.id), "checkpoint", stack))
+  match repair.mode {
+    Paired(paired) => {
+      let known = paired_bases(paired.paths)
+      let seen : Map[String, Bool] = Map([])
+      for path in paired.paths {
+        let current = paired_base_id(known, path, "current")
+        if !seen.contains(current) {
+          seen[current] = true
+          bases.push((Some(path.id), "current", path.session.stack))
+        }
+        if exact_summary_stack(path.checkpoint_stack) is Some(stack) {
+          let checkpoint = paired_base_id(known, path, "checkpoint")
+          if !seen.contains(checkpoint) {
+            seen[checkpoint] = true
+            bases.push((Some(path.id), "checkpoint", stack))
+          }
         }
       }
     }
-  } else {
-    bases.push((None, "current", repair.session.stack))
-    if repair.search is Some(search) &&
-      exact_summary_stack(search.checkpoint_stack) is Some(stack) {
-      bases.push((None, "checkpoint", stack))
+    Search(search_state) => {
+      bases.push((None, "current", repair.session.stack))
+      if exact_summary_stack(search_state.checkpoint_stack) is Some(stack) {
+        bases.push((None, "checkpoint", stack))
+      }
     }
+    Linear => bases.push((None, "current", repair.session.stack))
   }
   let candidates : Array[Json] = []
   let hints : Array[Json] = []

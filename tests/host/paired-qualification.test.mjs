@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { root } from '../../bin/host.mjs';
 import { runPairedExperiment, studyQualification, witnessContextRules } from '../../bin/paired-experiment.mjs';
+import { pairedReport } from '../../bin/paired-report.mjs';
 import { hashBytes } from '../../bin/repair-search-journal.mjs';
 
 const text = '$c t a b c $. axa $a t a $. axb $a t b $. ${ h1 $e t a $. h2 $e t a $. rule $a t c $. $} goal $p t c $= ? $.\n';
@@ -12,7 +13,7 @@ const task = { source_id: 'hol', source_sha256: hashBytes(text), target_label: '
   witness: { initial_labels: ['axb'], labels: ['rule'], code: 'StackUnderflow' } };
 
 async function panel(study, repetitions, size, specimen = task, witness_policy, rule_profile) {
-  const base = join(root, '..', '.work', 'moonmetamath-tests');
+  const base = join(root, 'artifacts', 'host-tests', 'qualification');
   await mkdir(base, { recursive: true });
   const dir = await mkdtemp(join(base, 'qualification-'));
   const cohortPath = join(dir, 'cohort.json');
@@ -213,4 +214,35 @@ test('witness qualification counts distinct secondary bases, not checkpoint alia
   rows[4].rounds[0].result.attempts[0].base_id = 'b2';
   assert.deepEqual(qualify().second_path_tasks, ['fixture-0', 'fixture-1']);
   assert.equal(qualify().passed, true);
+});
+
+test('paired report arm summary excludes primary checkpoint aliases from alternative path counts', () => {
+  const makeRow = (arm, attemptBaseId) => ({
+    task_id: 'fixture-0', repeat: 1, arm, status: 'verified', c_status: 'valid',
+    executor_calls: 2, replay_calls: 0, elapsed_ms: 10,
+    rounds: [{
+      round: 2,
+      observation: {
+        paths: [
+          { path_id: 'p2-0', current_base_id: 'b0', checkpoint_base_id: 'b1' },
+          { path_id: 'p2-1', current_base_id: 'b2', checkpoint_base_id: 'b1' },
+        ],
+      },
+      proposal: { candidates: [{ path_id: 'p2-1', base: attemptBaseId === 'b1' ? 'checkpoint' : 'current', labels: ['rule'] }] },
+      result: {
+        state: 'candidate', selected_candidate: 0, paths: [],
+        attempts: [{ path_id: 'p2-1', base_id: attemptBaseId, base: attemptBaseId === 'b1' ? 'checkpoint' : 'current', attempted: 1, evidence: 'resolved' }],
+      },
+    }],
+  });
+  const arms = ['progress_one', 'evidence_one', 'progress_two', 'evidence_two'];
+  const aliasRows = arms.map(arm => makeRow(arm, 'b1'));
+  const { summary: aliasSummary } = pairedReport(aliasRows, arms, 'offline');
+  assert.equal(aliasSummary.arms.evidence_two.tried_alternative_path, 0);
+  assert.equal(aliasSummary.arms.evidence_two.completed_on_alternative, 0);
+
+  const distinctRows = arms.map(arm => makeRow(arm, 'b2'));
+  const { summary: distinctSummary } = pairedReport(distinctRows, arms, 'offline');
+  assert.equal(distinctSummary.arms.evidence_two.tried_alternative_path, 1);
+  assert.equal(distinctSummary.arms.evidence_two.completed_on_alternative, 1);
 });

@@ -6,12 +6,11 @@ test "paired candidate completion still tries its sibling on the shared budget" 
   let paired = new_paired_repair(session, "progress", 2)
   let repair : MMRepair = {
     session,
-    search: None,
-    paired: Some(paired),
+    mode: Paired(paired),
     rounds: 0,
     work: 0,
     checkpoint: None,
-    failure: Json::null(),
+    failure: None,
     stop_reason: None,
   }
   let batch : Array[MMRepairCandidate] = [

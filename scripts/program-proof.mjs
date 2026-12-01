@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { root, toolchain } from './common.mjs';
+import { resolveZ3Path, root, toolchain } from './common.mjs';
 import { affectedProgramClaims, impactSeeds, programClaims, programInputHashes } from './program-verification-impact.mjs';
 import { extractProgramGraph } from './program-verification-graph.mjs';
 
@@ -28,9 +28,8 @@ const sourceFile = join(root, proofPackage, 'append.mbt');
 const proofGoal = "can_append_tokens'vc";
 const obligations = [proofGoal, "charge_work'vc"];
 const tc = toolchain();
-const cachedZ3 = join(root, '.references/proof-z3-4.15.3/z3-4.15.3-x64-win/bin/z3.exe');
-const configuredZ3 = options['--z3'] ?? process.env.Z3PATH ?? (existsSync(cachedZ3) ? cachedZ3 : null);
-const solver = configuredZ3 ? resolve(configuredZ3) : 'z3';
+const configuredZ3 = resolveZ3Path(options['--z3'] ?? null, process.env);
+const solver = configuredZ3 ?? 'z3';
 const env = { ...tc.env, ...(configuredZ3 ? { Z3PATH: solver } : {}) };
 const summary = { schema_version: 1, goal: proofGoal, obligations, status: 'tool_error', commands: {} };
 

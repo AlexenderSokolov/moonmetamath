@@ -3,10 +3,11 @@ import { createNotebook, restoreNotebook } from './notebook.mjs';
 import { advanceRepairHistory, renderRepair, renderRepairBase, renderRepairSettings, startRepairHistory } from './repair.mjs';
 import { recoverOverlappingCandidates } from './repair-candidates.mjs';
 import { registerCCheckExport } from './c-check.mjs';
+import { createWorkerManager, formatDiagnostics, validateGoalReport } from './worker-client.mjs';
 
 const $ = (id) => document.getElementById(id);
 const state = {
-  worker: null, candidate: null, serial: 0, busy: false, epoch: 0, taskId: 0,
+  busy: false, taskId: 0,
   db: null, bundle: null, uploaded: [], theorems: [], theoremOffset: 0, theoremMatches: 0, target: null,
   session: null, view: null, events: [], repair: null, mode: 'construct', replay: null, position: 0,
   rules: [], rule: null, ruleOffset: 0, ruleTotal: 0, hasLocalSave: false,
@@ -16,7 +17,6 @@ const LOCAL_SAVE_LIMIT = 2 * 1024 * 1024;
 const FILE_SAVE_LIMIT = 128 * 1024 * 1024;
 const RULE_PAGE_SIZE = 20;
 const THEOREM_PAGE_SIZE = 100;
-const BUDGETED_OPERATIONS = new Set(['load', 'verify', 'start', 'repair_start', 'replay', 'create_goal']);
 const statusText = { verified: '已验证', not_checked: '未检查', invalid: '无效', incomplete: '未完成', valid: '验证通过', unsupported: '不支持', resource_limit: '达到资源限制', cancelled: '已取消' };
 const expression = (tokens) => Array.isArray(tokens) ? tokens.join(' ') : '';
 
@@ -33,84 +33,36 @@ function notice(message, info = false) {
   $('notice').hidden = false;
 }
 function clearNotice() { $('notice').hidden = true; }
-function diagnostics(response) {
-  const items = response.diagnostics || [];
-  return items.map((d) => `${d.code}: ${d.message}${d.source && d.source !== 'request' ? `（${d.source}:${d.line || 1}:${d.column || 1}）` : ''}`).join('\n') || `请求未完成：${response.outcome || response.status}`;
-}
+const diagnostics = formatDiagnostics;
 
-function createWorkerClient() {
-  const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
-  const client = { worker, pending: new Map(), alive: true };
-  worker.addEventListener('message', ({ data }) => {
-    const pending = client.pending.get(data.request_id);
-    if (!pending) return;
-    client.pending.delete(data.request_id);
-    if (!client.alive || pending.epoch !== state.epoch) {
-      pending.reject(new Error('任务已取消。'));
-    } else if (data.schema_version !== 1 || data.operation !== pending.operation) {
-      pending.reject(new Error('内核响应协议不匹配。'));
-    } else if (data.status !== 'ok') {
-      pending.reject(new Error(diagnostics(data)));
-    } else pending.resolve(data);
-  });
-  worker.addEventListener('error', (event) => {
-    event.preventDefault();
-    const error = new Error(`内核启动或运行失败：${event.message || '请确认已构建 dist/moonmetamath-core.mjs，并通过本地服务器打开。'}`);
-    if (state.worker === client) {
-      invalidateWorker(error);
-      notice(error.message);
-    } else terminateClient(client, error);
-  });
-  return client;
-}
-
-function terminateClient(client, error = new Error('工作线程已终止。')) {
-  if (!client) return;
-  client.alive = false;
-  client.worker.terminate();
-  for (const pending of client.pending.values()) pending.reject(error);
-  client.pending.clear();
-}
-
-function invalidateWorker(error) {
-  terminateClient(state.worker, error);
-  terminateClient(state.candidate, error);
-  state.worker = null;
-  state.candidate = null;
-  state.epoch += 1;
+function resetHandles() {
   state.db = null;
   state.session = null;
   state.repair = null;
   renderControls();
 }
 
-function request(operation, fields = {}) {
-  if (!state.worker) return Promise.reject(new Error('工作线程已终止；请重新加载。'));
-  return requestClient(state.worker, operation, fields);
-}
-
-function requestClient(client, operation, fields = {}) {
-  if (!client.alive) return Promise.reject(new Error('工作线程已终止；请重新加载。'));
-  const request_id = `web-${++state.serial}`;
-  return new Promise((resolve, reject) => {
-    client.pending.set(request_id, { resolve, reject, operation, epoch: state.epoch });
-    const limits = BUDGETED_OPERATIONS.has(operation)
-      ? { limits: { max_operations: Number($('operation-budget').value) } } : {};
-    client.worker.postMessage({ schema_version: 1, request_id, operation, ...fields, ...limits });
-  });
-}
+const workers = createWorkerManager({
+  getBudget: () => Number($('operation-budget').value),
+  onInvalidate: resetHandles,
+  onActiveError: (error) => notice(error.message),
+});
+const request = (operation, fields = {}) => workers.request(operation, fields);
+const requestClient = (client, operation, fields = {}) => workers.requestClient(client, operation, fields);
+const requireCurrent = (epoch, client) => workers.requireCurrent(epoch, client);
+const release = (client, session, database = null, repair = null) => workers.release(client, session, database, repair);
 
 async function task(label, action) {
   if (state.busy) return;
   const taskId = ++state.taskId;
-  const epoch = state.epoch;
+  const epoch = workers.epoch;
   state.busy = true;
   clearNotice();
   $('activity').textContent = label;
   $('activity').classList.add('busy');
   renderControls();
   try { await action(epoch); }
-  catch (error) { if (epoch === state.epoch) notice(error.message || String(error)); }
+  catch (error) { if (epoch === workers.epoch) notice(error.message || String(error)); }
   finally {
     if (taskId !== state.taskId) return;
     state.busy = false;
@@ -194,10 +146,10 @@ function renderRules() {
 }
 
 async function searchRules(offset = 0) {
-  const epoch = state.epoch;
+  const epoch = workers.epoch;
   const response = await request('rules', { database_id: state.db, target_label: state.target.label,
     query: $('rule-query').value.trim(), typecode: $('rule-typecode').value.trim(), offset, limit: RULE_PAGE_SIZE });
-  if (epoch !== state.epoch) return;
+  if (epoch !== workers.epoch) return;
   state.rules = response.data.rules;
   state.ruleOffset = response.data.offset;
   state.ruleTotal = response.data.total;
@@ -334,17 +286,6 @@ async function refreshList() {
   renderTheorems();
 }
 
-function requireCurrent(epoch, client) {
-  if (epoch !== state.epoch || !client.alive) throw new Error('任务已取消。');
-}
-
-async function release(client, session, database = null, repair = null) {
-  if (!client?.alive) return;
-  if (repair) await requestClient(client, 'repair_close', { repair_id: repair });
-  if (session) await requestClient(client, 'close_session', { session_id: session });
-  if (database && client.alive) await requestClient(client, 'unload_database', { database_id: database });
-}
-
 async function prepareTarget(client, database, theorem, epoch) {
   let session = null;
   try {
@@ -382,7 +323,7 @@ function commitTarget(theorem, prepared) {
 }
 
 async function selectTarget(theorem) {
-  const epoch = state.epoch, client = state.worker, previous = state.session;
+  const epoch = workers.epoch, client = workers.active, previous = state.session;
   const previousRepair = state.repair?.data.repair_id;
   const prepared = await prepareTarget(client, state.db, theorem, epoch);
   requireCurrent(epoch, client);
@@ -391,19 +332,16 @@ async function selectTarget(theorem) {
 }
 
 async function loadBundle(bundle) {
-  const epoch = state.epoch, candidate = createWorkerClient();
-  state.candidate = candidate;
-  try {
-    const loaded = await requestClient(candidate, 'load', { entry: bundle.entry, sources: bundle.sources });
+  const epoch = workers.epoch;
+  await workers.runAtomicSwap(epoch, async (candidate, call) => {
+    const loaded = await call('load', { entry: bundle.entry, sources: bundle.sources });
     const database = loaded.data.database_id;
-    const verified = await requestClient(candidate, 'verify', { database_id: database });
-    const listed = await readTheorems((op, fields) => requestClient(candidate, op, fields), database);
+    const verified = await call('verify', { database_id: database });
+    const listed = await readTheorems(call, database);
     const theorem = listed.data.theorems[0] || null;
     const prepared = theorem ? await prepareTarget(candidate, database, theorem, epoch) : null;
-    requireCurrent(epoch, candidate);
-    terminateClient(state.worker);
-    state.worker = candidate;
-    state.candidate = null;
+    return { loaded, database, verified, listed, theorem, prepared };
+  }, ({ loaded, database, verified, listed, theorem, prepared }) => {
     state.db = database;
     state.bundle = bundle;
     state.theorems = listed.data.theorems;
@@ -411,10 +349,7 @@ async function loadBundle(bundle) {
     $('search').value = '';
     renderReport(verified);
     commitTarget(theorem, prepared);
-  } finally {
-    if (state.candidate === candidate) state.candidate = null;
-    if (state.worker !== candidate) terminateClient(candidate);
-  }
+  });
 }
 
 function decodeSource(bytes, sourceId) {
@@ -426,12 +361,12 @@ function decodeSource(bytes, sourceId) {
 
 async function loadBuiltin() {
   const name = $('builtin').value;
-  const epoch = state.epoch;
+  const epoch = workers.epoch;
   const path = `../tests/fixtures/upstream/set-mm/${name}.mm`;
   const response = await fetch(new URL(path, import.meta.url));
   if (!response.ok) throw new Error(`示例库读取失败 (${response.status})。请先获取项目测试数据。`);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (epoch !== state.epoch) return;
+  if (epoch !== workers.epoch) return;
   await loadBundle({ entry: `${name}.mm`, sources: [{ source_id: `${name}.mm`, text: decodeSource(bytes, `${name}.mm`) }] });
 }
 
@@ -476,20 +411,15 @@ function inspectLocalSave() {
 }
 
 async function restoreWork(document, epoch) {
-  if (epoch !== state.epoch) return;
-  const candidate = createWorkerClient();
-  state.candidate = candidate;
-  try {
-    const restored = await restoreNotebook(document, ({ operation, ...fields }) => {
-      if (epoch !== state.epoch || state.candidate !== candidate) throw new Error('恢复已取消。');
-      return requestClient(candidate, operation, fields);
+  if (epoch !== workers.epoch) return;
+  // Commit only a completely verified/replayed candidate; failed imports never
+  // replace the active Worker or its opaque handles and confirmed state.
+  await workers.runAtomicSwap(epoch, async (candidate, call) => {
+    return restoreNotebook(document, ({ operation, ...fields }) => {
+      if (epoch !== workers.epoch || workers.candidate !== candidate) throw new Error('恢复已取消。');
+      return call(operation, fields);
     });
-    if (epoch !== state.epoch || state.candidate !== candidate || !candidate.alive) throw new Error('恢复已取消。');
-    // Commit only a completely verified/replayed candidate; failed imports never
-    // replace the active Worker or its opaque handles and confirmed state.
-    terminateClient(state.worker);
-    state.worker = candidate;
-    state.candidate = null;
+  }, (restored) => {
     state.bundle = restored.bundle;
     state.db = restored.database_id;
     state.session = restored.session_id;
@@ -513,14 +443,11 @@ async function restoreWork(document, epoch) {
     renderRules();
     setMode('construct');
     notice(`已重新验证并恢复 ${state.events.length} 步${state.view.state === 'complete' ? '，完成状态已再次检查' : '，可继续构造'}。`, true);
-  } finally {
-    if (state.candidate === candidate) state.candidate = null;
-    if (state.worker !== candidate) terminateClient(candidate);
-  }
+  }, { cancelMessage: '恢复已取消。' });
   // Rule browsing is supplementary. A later lookup error cannot turn a
   // successfully committed restore into an apparently failed atomic restore.
   try { await searchRules(); }
-  catch (error) { if (epoch === state.epoch) notice(`工作已恢复；规则列表暂未加载：${error.message}`); }
+  catch (error) { if (epoch === workers.epoch) notice(`工作已恢复；规则列表暂未加载：${error.message}`); }
 }
 
 function setMode(mode) {
@@ -568,7 +495,7 @@ $('files').addEventListener('change', () => {
   renderControls();
 });
 $('load-upload').addEventListener('click', () => task('读取已选择的文件集合…', async () => {
-  const epoch = state.epoch;
+  const epoch = workers.epoch;
   if (state.uploaded.reduce((total, file) => total + file.size, 0) > 128 * 1024 * 1024) throw new Error('文件集合超过 128 MiB 限制。');
   const sources = [];
   const names = new Set();
@@ -578,7 +505,7 @@ $('load-upload').addEventListener('click', () => task('读取已选择的文件�
     names.add(source_id);
     sources.push({ source_id, text: decodeSource(new Uint8Array(await file.arrayBuffer()), source_id) });
   }
-  if (epoch !== state.epoch) return;
+  if (epoch !== workers.epoch) return;
   await loadBundle({ entry: $('entry').value, sources });
 }));
 $('verify').addEventListener('click', () => task('按声明次序验证数据库…', async () => {
@@ -625,24 +552,13 @@ $('new-goal-form').addEventListener('submit', (event) => {
     const new_label = $('new-goal-label').value.trim();
     const goalText = $('new-goal-expression').value.trim();
     if (!new_label || !goalText) throw new Error('请填写新目标标签和目标表达式。');
-    const client = state.worker, previousSession = state.session, previousDatabase = state.db;
+    const client = workers.active, previousSession = state.session, previousDatabase = state.db;
     const previousRepair = state.repair?.data.repair_id;
     let created = null, prepared = null, committed = false;
     try {
       const response = await requestClient(client, 'create_goal', { database_id: previousDatabase, context_label: state.target.label, new_label, goal: goalText.split(/\s+/), include_report: true });
       created = response.data;
-      const report = created.report;
-      const counts = ['declaration_count', 'proof_count', 'verified_count', 'invalid_count', 'incomplete_count', 'not_checked_count'];
-      if (!report || report.outcome !== 'incomplete' || report.complete !== false ||
-          counts.some(key => !Number.isSafeInteger(report[key]) || report[key] < 0) ||
-          report.incomplete_count !== 1 || report.invalid_count !== 0 || report.not_checked_count !== 0 ||
-          report.proof_count !== report.verified_count + 1 || !Array.isArray(report.diagnostics) ||
-          report.diagnostics.length !== 1 || report.diagnostics.some(item =>
-            !item || item.code !== 'IncompleteProof' || typeof item.message !== 'string' || typeof item.source !== 'string' ||
-            !['start', 'end', 'line', 'column'].every(key => Number.isSafeInteger(item[key])) ||
-            item.start < 0 || item.end < item.start || item.line < 1 || item.column < 1)) {
-        throw new Error('新目标返回了无效的验证报告。');
-      }
+      const report = validateGoalReport(created.report);
       const listed = await readTheorems((op, fields) => requestClient(client, op, fields), created.database_id);
       const target = listed.data.theorems.find((theorem) => theorem.label === created.target_label);
       if (!target) throw new Error('新目标未出现在核心定理列表中，当前工作已保留。');
@@ -668,7 +584,7 @@ $('save-work').addEventListener('click', () => task('保存源文件与当前动
   const saved = await createNotebook({ bundle: state.bundle, target_label: state.target.label,
     actions: labels.map(label => ({ operation: 'apply_label', label })),
     completed: state.repair ? state.repair.data.state === 'candidate' : state.view.state === 'complete' });
-  if (epoch !== state.epoch) return;
+  if (epoch !== workers.epoch) return;
   const text = JSON.stringify(saved);
   download(text, `${state.target.label}-work.json`, 'application/json');
   let message = '已生成工作文件，可在导入时重新验证和重放。';
@@ -686,7 +602,7 @@ $('import-work').addEventListener('change', () => {
     try {
       if (file.size > FILE_SAVE_LIMIT) throw new Error('工作文件超过 128 MiB 限制。当前工作已保留。');
       const text = await file.text();
-      if (epoch !== state.epoch) return;
+      if (epoch !== workers.epoch) return;
       let document;
       try { document = JSON.parse(text); }
       catch { throw new Error('工作文件不是有效的 JSON。当前工作已保留。'); }
@@ -822,7 +738,7 @@ $('replay-position').addEventListener('input', () => { state.position = Number($
 $('replay-prev').addEventListener('click', () => { if (state.position > 0) { state.position -= 1; renderReplay(); } });
 $('replay-next').addEventListener('click', () => { if (state.position < state.replay.events.length) { state.position += 1; renderReplay(); } });
 $('cancel').addEventListener('click', () => {
-  invalidateWorker(new Error('已取消：活动及恢复工作线程已终止。显示的只是最后确认视图；请重新加载数据库或恢复保存文件。'));
+  workers.invalidate(new Error('已取消：活动及恢复工作线程已终止。显示的只是最后确认视图；请重新加载数据库或恢复保存文件。'));
   state.taskId += 1;
   state.busy = false;
   renderControls();

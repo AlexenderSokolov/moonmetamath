@@ -59,10 +59,10 @@ function summarize(rows, rounds = rows.flatMap(row => row.rounds)) {
     if (evidence.includes('repeated')) stats.repeated_failure++;
     if (round.ranking?.changed_choice) stats.ranking_flips++;
     if (round.result?.state === 'open' && round.result.paths.length === 2) stats.retained_two++;
-    const alternative = round.observation.paths[1]?.path_id;
-    if (alternative && round.result?.attempts.some(attempt => attempt.path_id === alternative && attempt.attempted > 0)) {
+    if (round.result?.attempts.some(attempt => distinctSecondaryAttempt(attempt, round.observation.paths))) {
       stats.tried_alternative_path++;
-      if (round.result.state === 'candidate' && round.result.attempts[round.result.selected_candidate].path_id === alternative) {
+      const selected = round.result.attempts[round.result.selected_candidate];
+      if (round.result.state === 'candidate' && selected && distinctSecondaryAttempt(selected, round.observation.paths)) {
         stats.completed_on_alternative++;
       }
     }

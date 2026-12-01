@@ -120,6 +120,91 @@ fn repair_stack_json(summary : RepairStackSummary) -> Json {
 }
 
 ///|
+fn repair_tokens_json(values : Array[String]) -> Json {
+  let tokens : Array[String] = []
+  let mut truncated = values.length() > 64
+  for i in 0..<values.length().min(64) {
+    let token = values[i]
+    if token.length() > 256 {
+      // The Metamath input alphabet is ASCII, so this is also a byte limit.
+      tokens.push(token[:256].to_owned())
+      truncated = true
+    } else {
+      tokens.push(token)
+    }
+  }
+  jobject([
+    ("tokens", jstrings(tokens)),
+    ("token_count", jnumber(values.length())),
+    ("truncated", jbool(truncated)),
+  ])
+}
+
+///|
+fn repair_mismatch_json(
+  hypothesis : String,
+  stack_index : Int32,
+  expected : Array[String],
+  actual : Array[String],
+) -> Json {
+  let hypothesis_label = if hypothesis.length() > 256 {
+    hypothesis[:256].to_owned()
+  } else {
+    hypothesis
+  }
+  jobject([
+    ("hypothesis", jstring(hypothesis_label)),
+    ("hypothesis_truncated", jbool(hypothesis.length() > 256)),
+    ("stack_index", jnumber(stack_index)),
+    ("expected", repair_tokens_json(expected)),
+    ("actual", repair_tokens_json(actual)),
+  ])
+}
+
+///|
+fn repair_witness_json(witness : MMRepairWitness?) -> Json {
+  match witness {
+    None => Json::null()
+    Some(StackUnderflowWitness(required, actual)) =>
+      jobject([
+        ("required_stack_depth", jnumber(required)),
+        ("actual_stack_depth", jnumber(actual)),
+      ])
+    Some(MismatchWitness(hypothesis, stack_index, expected, actual)) =>
+      repair_mismatch_json(hypothesis, stack_index, expected, actual)
+    Some(DisjointWitness(left, right, x, y, reason)) =>
+      jobject([
+        ("expected", repair_tokens_json([left, right])),
+        ("actual", repair_tokens_json([x, y])),
+        ("reason", jstring(reason)),
+      ])
+  }
+}
+
+///|
+fn repair_failure_json(failure : MMRepairFailure?) -> Json {
+  match failure {
+    None => Json::null()
+    Some(ReplayDiagnostic(err)) => diagnostic_json(err)
+    Some(StepFailure(code, label, index, successful_step_count, witness)) => {
+      let rule = if label.length() > 256 {
+        label[:256].to_owned()
+      } else {
+        label
+      }
+      jobject([
+        ("code", jstring(code)),
+        ("rule", jstring(rule)),
+        ("rule_truncated", jbool(label.length() > 256)),
+        ("action_index", jnumber(index)),
+        ("successful_step_count", jnumber(successful_step_count)),
+        ("witness", repair_witness_json(witness)),
+      ])
+    }
+  }
+}
+
+///|
 fn repair_attempt_fields(attempt : MMRepairAttempt) -> Array[(String, Json)] {
   [
     ("base", jstring(attempt.base)),
@@ -127,7 +212,7 @@ fn repair_attempt_fields(attempt : MMRepairAttempt) -> Array[(String, Json)] {
     ("attempted", jnumber(attempt.attempted)),
     ("applied", jnumber(attempt.applied)),
     ("replay_calls", jnumber(attempt.replay_calls)),
-    ("failure", attempt.failure),
+    ("failure", repair_failure_json(attempt.failure)),
     ("finish_reason", repair_optional_string(attempt.finish_reason)),
     ("skip_reason", repair_optional_string(attempt.skip_reason)),
   ]
@@ -136,10 +221,9 @@ fn repair_attempt_fields(attempt : MMRepairAttempt) -> Array[(String, Json)] {
 ///|
 fn repair_view_json(id : String, repair : MMRepair) -> Json {
   let state = repair_state(repair)
-  let summary = if repair.search is Some(_) || repair.paired is Some(_) {
-    Some(summarize_repair_stack(repair.session))
-  } else {
-    None
+  let summary = match repair.mode {
+    Linear => None
+    Search(_) | Paired(_) => Some(summarize_repair_stack(repair.session))
   }
   let view = match summary {
     Some(summary) =>
@@ -164,41 +248,45 @@ fn repair_view_json(id : String, repair : MMRepair) -> Json {
       },
     ),
     ("checkpoint", repair_optional_int(repair.checkpoint)),
-    ("failure", repair.failure),
+    ("failure", repair_failure_json(repair.failure)),
     ("work_used", jnumber(repair.work)),
     ("work_limit", jnumber(repair_work_limit)),
     ("stop_reason", repair_optional_string(repair.stop_reason)),
   ]
-  if repair.search is Some(search) && summary is Some(summary) {
-    fields.push(("mode", jstring("search")))
-    fields.push(("round_limit", jnumber(repair_search_round_limit)))
-    fields.push(("current_stack", repair_stack_json(summary)))
-    fields.push(
-      (
-        "checkpoint_stack",
-        search.checkpoint_stack.map(repair_stack_json).unwrap_or(Json::null()),
-      ),
-    )
-    fields.push(
-      (
-        "finish_reason",
-        repair_optional_string(repair_finish_reason(repair.session)),
-      ),
-    )
-    fields.push(
-      ("selected_candidate", repair_optional_int(search.selected_candidate)),
-    )
-    fields.push(
-      (
-        "attempts",
-        Json::array(
-          search.attempts.map(attempt => jobject(repair_attempt_fields(attempt))),
+  match (repair.mode, summary) {
+    (Search(search), Some(summary)) => {
+      fields.push(("mode", jstring("search")))
+      fields.push(("round_limit", jnumber(repair_search_round_limit)))
+      fields.push(("current_stack", repair_stack_json(summary)))
+      fields.push(
+        (
+          "checkpoint_stack",
+          search.checkpoint_stack.map(repair_stack_json).unwrap_or(Json::null()),
         ),
-      ),
-    )
-  }
-  if repair.paired is Some(paired) && summary is Some(summary) {
-    repair_paired_fields(fields, paired, summary, state == "open")
+      )
+      fields.push(
+        (
+          "finish_reason",
+          repair_optional_string(repair_finish_reason(repair.session)),
+        ),
+      )
+      fields.push(
+        ("selected_candidate", repair_optional_int(search.selected_candidate)),
+      )
+      fields.push(
+        (
+          "attempts",
+          Json::array(
+            search.attempts.map(attempt => {
+              jobject(repair_attempt_fields(attempt))
+            }),
+          ),
+        ),
+      )
+    }
+    (Paired(paired), Some(summary)) =>
+      repair_paired_fields(fields, paired, summary, state == "open")
+    _ => ()
   }
   jobject(fields)
 }
@@ -230,7 +318,7 @@ fn repair_paired_path_json(
       "finish_reason",
       repair_optional_string(repair_finish_reason(path.session)),
     ),
-    ("failure", path.failure),
+    ("failure", repair_failure_json(path.failure)),
     ("failure_base", repair_optional_string(path.failure_base)),
     ("successful_step_count", jnumber(path.session.labels.length())),
   ]
@@ -339,17 +427,9 @@ fn dispatch_repair(
           Err(e) => return Err(e)
         }
     }
-    let (search, paired) = match json_field(req, "mode") {
-      None => (None, None)
-      Some(String("search")) =>
-        (
-          Some({
-            checkpoint_stack: None,
-            attempts: [],
-            selected_candidate: None,
-          }),
-          None,
-        )
+    let mode_config = match json_field(req, "mode") {
+      None => LinearMode
+      Some(String("search")) => SearchMode
       Some(String("paired_search")) => {
         let selection = match field_string(req, "selection") {
           Ok(value) if value == "progress" || value == "evidence" => value
@@ -367,7 +447,7 @@ fn dispatch_repair(
               wire_error("InputError", "Expected a path limit of 1 or 2"),
             )
         }
-        (None, Some((selection, path_limit)))
+        PairedMode(selection, path_limit)
       }
       _ =>
         return Err(
@@ -376,7 +456,7 @@ fn dispatch_repair(
           ),
         )
     }
-    if paired is None &&
+    if !(mode_config is PairedMode(_, _)) &&
       (
         json_field(req, "selection") is Some(_) ||
         json_field(req, "path_limit") is Some(_)
@@ -387,8 +467,7 @@ fn dispatch_repair(
         ),
       )
     }
-    let repair = match
-      start_repair(db, target, limits, prefix, search, paired?) {
+    let repair = match start_repair(db, target, limits, prefix, mode_config) {
       Ok(v) => v
       Err(e) => return Err(e)
     }
@@ -472,14 +551,14 @@ fn dispatch_repair(
     let candidates = match
       repair_candidates(
         json_field(req, "candidates").unwrap_or(Json::null()),
-        repair.paired is Some(_),
+        repair.mode is Paired(_),
       ) {
       Ok(candidates) => candidates
       Err(err) => return Err(err)
     }
-    let result = match repair.paired {
-      Some(paired) => try_paired_repair(repair, paired, round, candidates)
-      None => try_repair(repair, round, candidates)
+    let result = match repair.mode {
+      Paired(paired) => try_paired_repair(repair, paired, round, candidates)
+      _ => try_repair(repair, round, candidates)
     }
     match result {
       Ok(_) => ()

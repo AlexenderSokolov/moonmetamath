@@ -36,7 +36,7 @@ export async function publish(file, bytes) {
     if (await readOptional(file)) throw new Error(`Journal entry already exists: ${file}`);
     await rename(temporary, file);
   } catch (error) {
-    await unlink(temporary);
+    await unlink(temporary).catch(() => {});
     throw error;
   }
 }
@@ -57,7 +57,10 @@ export async function getRecord(file) {
 
 export function isAlive(pid) {
   try { process.kill(pid, 0); return true; }
-  catch (error) { if (error.code !== 'ESRCH') throw error; }
+  catch (error) {
+    if (error.code === 'EPERM') return true;
+    if (error.code !== 'ESRCH') throw error;
+  }
   return false;
 }
 
@@ -85,8 +88,8 @@ export async function takeRun(out) {
   // Renaming a populated directory cannot replace another populated claim.
   try { await rename(pending, claim); }
   catch (error) {
-    await unlink(pendingOwner);
-    await rmdir(pending);
+    await unlink(pendingOwner).catch(() => {});
+    await rmdir(pending).catch(() => {});
     if (await getRecord(join(claim, 'owner.json'))) throw new Error('Concurrent run writer', { cause: error });
     throw error;
   }

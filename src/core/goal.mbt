@@ -38,28 +38,15 @@ fn create_goal_with_report(
     Err(e) => return Err(e)
   }
   let target = db.statements[context.target_index]
-  if !valid_export_label(new_label) {
-    return Err(
-      proof_error(
-        target, "InvalidGoalLabel", "New label must use ASCII letters, digits, period, underscore, or hyphen",
-      ),
-    )
-  }
-  if db.labels.contains(new_label) {
-    return Err(
-      proof_error(target, "DuplicateGoalLabel", "New label already exists"),
-    )
+  match
+    validate_fresh_theorem_label(
+      db, target, new_label, "InvalidGoalLabel", "DuplicateGoalLabel",
+    ) {
+    Ok(_) => ()
+    Err(e) => return Err(e)
   }
   let constants : Array[String] = []
   for decl in db.statements {
-    if (decl.kind == "$c" || decl.kind == "$v") &&
-      decl.expression.contains(new_label) {
-      return Err(
-        proof_error(
-          target, "DuplicateGoalLabel", "New label conflicts with a mathematical symbol",
-        ),
-      )
-    }
     if decl.order < target.order && decl.kind == "$c" {
       for symbol in decl.expression {
         constants.push(symbol)

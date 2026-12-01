@@ -6,22 +6,34 @@ pub(all) struct MMExport {
 }
 
 ///|
-fn valid_export_label(label : String) -> Bool {
-  if label.is_empty() {
-    return false
+fn validate_fresh_theorem_label(
+  db : MMDatabase,
+  target : MMDecl,
+  new_label : String,
+  invalid_code : String,
+  duplicate_code : String,
+) -> Result[Unit, MMError] {
+  if !valid_label(new_label) {
+    return Err(
+      proof_error(
+        target, invalid_code, "New label must use ASCII letters, digits, period, underscore, or hyphen",
+      ),
+    )
   }
-  for i = 0; i < label.length(); i = i + 1 {
-    let ch = label.code_unit_at(i).to_int()
-    if !((ch >= 65 && ch <= 90) ||
-      (ch >= 97 && ch <= 122) ||
-      (ch >= 48 && ch <= 57) ||
-      ch == 45 ||
-      ch == 46 ||
-      ch == 95) {
-      return false
+  if db.labels.contains(new_label) {
+    return Err(proof_error(target, duplicate_code, "New label already exists"))
+  }
+  for decl in db.statements {
+    if (decl.kind == "$c" || decl.kind == "$v") &&
+      decl.expression.contains(new_label) {
+      return Err(
+        proof_error(
+          target, duplicate_code, "New label conflicts with a mathematical symbol",
+        ),
+      )
     }
   }
-  true
+  Ok(())
 }
 
 ///|
@@ -44,27 +56,16 @@ pub fn export_normal_proof(
       ),
     )
   }
-  if !valid_export_label(new_label) {
-    return Err(
-      proof_error(
-        target, "InvalidExportLabel", "New label must use ASCII letters, digits, period, underscore, or hyphen",
-      ),
-    )
-  }
-  if session.db.labels.contains(new_label) {
-    return Err(
-      proof_error(target, "DuplicateExportLabel", "New label already exists"),
-    )
-  }
-  for decl in session.db.statements {
-    if (decl.kind == "$c" || decl.kind == "$v") &&
-      decl.expression.contains(new_label) {
-      return Err(
-        proof_error(
-          target, "DuplicateExportLabel", "New label conflicts with a mathematical symbol",
-        ),
-      )
-    }
+  match
+    validate_fresh_theorem_label(
+      session.db,
+      target,
+      new_label,
+      "InvalidExportLabel",
+      "DuplicateExportLabel",
+    ) {
+    Ok(_) => ()
+    Err(e) => return Err(e)
   }
   let (lines, depth_at_target, source_ids) = match
     declaration_prefix(session.db, target) {

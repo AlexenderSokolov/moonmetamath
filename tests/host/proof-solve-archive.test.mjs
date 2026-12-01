@@ -13,7 +13,7 @@ const bundle = { entry: 'solve.mm', sources: [{ source_id: 'solve.mm', text }] }
 const target = 'target';
 
 async function workDirectory() {
-  const parent = join(root, '..', '.work', 'moonmetamath-guided-20261128', 'standalone-solve');
+  const parent = join(root, 'artifacts', 'host-tests', 'standalone-solve');
   await mkdir(parent, { recursive: true });
   return mkdtemp(join(parent, 'check-'));
 }

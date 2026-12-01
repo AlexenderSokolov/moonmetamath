@@ -5,7 +5,7 @@ priv struct MMPairedPath {
   session : MMSession
   checkpoint : Int32?
   checkpoint_stack : RepairStackSummary?
-  failure : Json
+  failure : MMRepairFailure?
   failure_base : String?
   obligation : RepairObligation?
 }
@@ -46,7 +46,7 @@ fn new_paired_repair(
         session,
         checkpoint: None,
         checkpoint_stack: None,
-        failure: Json::null(),
+        failure: None,
         failure_base: None,
         obligation: None,
       },
@@ -208,7 +208,7 @@ fn paired_child(
     checkpoint: Some(choice.checkpoint),
     checkpoint_stack: Some(choice.checkpoint_stack),
     failure: attempt.failure,
-    failure_base: if attempt.failure is Null {
+    failure_base: if attempt.failure is None {
       None
     } else {
       Some(attempt.base)
@@ -261,9 +261,10 @@ fn retain_paired_paths(
       session: parent.session,
       checkpoint: parent.checkpoint,
       checkpoint_stack: parent.checkpoint_stack,
-      failure: last_failure
-      .map(attempt => attempt.failure)
-      .unwrap_or(parent.failure),
+      failure: match last_failure {
+        Some(attempt) => attempt.failure
+        None => parent.failure
+      },
       failure_base: last_failure.map_or(parent.failure_base, attempt => {
         Some(attempt.base)
       }),

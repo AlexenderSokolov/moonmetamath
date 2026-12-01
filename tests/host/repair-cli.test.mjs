@@ -155,7 +155,7 @@ test('the frozen paired file plan and stdio both export the completed held path'
   const file = join(base, sourceId);
   const frozen = JSON.parse(readFileSync(actions, 'utf8'));
   const { mode, selection, path_limit, initial_labels, rounds } = frozen;
-  const parent = join(root, '..', '.work', 'moonmetamath-guided-20261128', 'paired-product');
+  const parent = join(root, 'artifacts', 'host-tests', 'paired-product');
   mkdirSync(parent, { recursive: true });
   const dir = mkdtempSync(join(parent, 'file-wire-'));
   const output = join(dir, 'cli.mm');

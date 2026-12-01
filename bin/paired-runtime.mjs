@@ -7,7 +7,7 @@ import { hashBytes, hashJson, getRecord, publish, putRecord, readOptional } from
 
 const entry = 'bin/paired-experiment.mjs';
 const scripts = [entry, 'bin/paired-runtime.mjs', 'bin/paired-report.mjs', 'bin/paired-policy.mjs',
-  'bin/ai-experiment.mjs', 'bin/ai-policy.mjs', 'bin/ai-transport.mjs', 'bin/host.mjs',
+  'bin/ai-experiment.mjs', 'bin/ai-policy.mjs', 'bin/ai-transport.mjs', 'bin/experiment-common.mjs', 'bin/host.mjs',
   'bin/repair-experiment.mjs', 'bin/repair-search-experiment.mjs', 'bin/repair-search-journal.mjs',
   'bin/repair-tasks.mjs', 'bin/proof-solve.mjs', 'bin/solve-archive.mjs', 'scripts/oracle.mjs',
   'dist/moonmetamath-core.mjs', 'web/repair-candidates.mjs', 'web/c-verdict.mjs'];

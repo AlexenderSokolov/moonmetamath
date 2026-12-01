@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
-import { hostname } from 'node:os';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { coreClient, root } from './host.mjs';
@@ -9,12 +8,17 @@ import {
   isTokenCount, LIMITS, observeSearchRepair, SEARCH_REPAIR_INSTRUCTIONS,
   SEARCH_REPAIR_RESPONSE_SCHEMA, usageComplete, validateSearchRepairResponse,
 } from './ai-policy.mjs';
-import { codexPolicy, decodeCodexReceipt } from './ai-transport.mjs';
-import { getRecord, hashBytes, hashJson, isAlive, publish, putRecord, readOptional, takeRun } from './repair-search-journal.mjs';
+import { codexPolicy, DEFAULT_MODEL } from './ai-transport.mjs';
+import {
+  classifyModelReceipt, dispatchJournaledModel, measureUsage, modelStoppageGuard,
+} from './experiment-common.mjs';
+import { getRecord, hashBytes, hashJson, publish, putRecord, readOptional, takeRun } from './repair-search-journal.mjs';
 import { importArchivedRuntime, publishRunDirectory, stageRuntime } from './paired-runtime.mjs';
 import { classifyC, cVerifierIdentity, verify } from '../scripts/oracle.mjs';
 
-const model = 'gpt-6.1-sol';
+export { measureUsage };
+
+const model = DEFAULT_MODEL;
 const teardown_ms = 1000;
 const modelBudget = { calls: 3, timeout_ms: LIMITS.call_timeout_ms, cumulative_ms: LIMITS.task_timeout_ms };
 const coreBudget = { rounds: 4, labels_per_batch: 64, executor_calls: 1024 };
@@ -81,7 +85,8 @@ function schedule(tasks, repeats) {
 async function identities(cli, replayModel) {
   const code = [
     'dist/moonmetamath-core.mjs', 'bin/repair-experiment.mjs', 'bin/repair-search-experiment.mjs',
-    'bin/repair-search-journal.mjs', 'bin/ai-policy.mjs', 'bin/ai-transport.mjs', 'bin/host.mjs', 'scripts/oracle.mjs', 'web/c-verdict.mjs',
+    'bin/repair-search-journal.mjs', 'bin/ai-policy.mjs', 'bin/ai-transport.mjs', 'bin/experiment-common.mjs',
+    'bin/host.mjs', 'scripts/oracle.mjs', 'web/c-verdict.mjs',
   ];
   const files = Object.fromEntries(await Promise.all(code.map(async file => [file, hashBytes(await readFile(join(root, file)))])));
   const oracle = await cVerifierIdentity();
@@ -193,19 +198,6 @@ async function preflight(request, task, directory, identity) {
   }
 }
 
-export function measureUsage(raw) {
-  let usage = null;
-  for (const line of String(raw?.stdout ?? '').split(/\r?\n/)) {
-    try {
-      const event = JSON.parse(line);
-      if (event?.type === 'turn.completed' && event.usage) usage = Object.fromEntries(
-        usageKeys.filter(key => isTokenCount(event.usage[key])).map(key => [key, event.usage[key]]),
-      );
-    } catch {}
-  }
-  return usage;
-}
-
 export async function captureModel(policy, observation, timeout_ms) {
   const started = performance.now();
   const controller = new AbortController();
@@ -241,21 +233,9 @@ export async function captureModel(policy, observation, timeout_ms) {
 }
 
 export function readModel(receipt, observation) {
-  const usage = measureUsage(receipt.raw);
-  if (receipt.raw.timed_out) return { status: 'timeout', usage };
-  let decoded;
-  try { decoded = decodeCodexReceipt(receipt.raw); }
-  catch {
-    const status = receipt.raw.timed_out ? 'timeout' :
-      receipt.raw.reason || receipt.raw.exit_code !== 0 ? 'transport_error' : 'invalid_response';
-    return { status, usage };
-  }
-  try {
-    const proposal = validateSearchRepairResponse(decoded.response, observation);
-    return { status: proposal.candidates.length ? 'proposed' : 'gave_up', usage, proposal };
-  } catch {
-    return { status: 'invalid_batch', usage };
-  }
+  return classifyModelReceipt(receipt.raw, value => validateSearchRepairResponse(value, observation), {
+    onValid: (proposal, { usage }) => ({ status: proposal.candidates.length ? 'proposed' : 'gave_up', usage, proposal }),
+  });
 }
 
 async function modelRound({ policy, directory, archive, observation, round, remaining, checkpoint, saveUnconfirmed }) {
@@ -268,18 +248,17 @@ async function modelRound({ policy, directory, archive, observation, round, rema
     if (!policy) throw new Error('Live resume requires --with-model and the frozen Codex CLI');
     const timeout_ms = Math.min(modelBudget.timeout_ms, remaining);
     dispatch = { round, observation_sha256: observed, timeout_ms };
-    await checkpoint('before_dispatch', { directory, round });
-    await putRecord(dispatchFile, dispatch);
-    await checkpoint('after_dispatch', { directory, round });
-    let raw;
-    try { raw = await captureModel(policy, observation, timeout_ms); }
-    catch (error) {
-      if (error.code === 'MODEL_TEARDOWN_UNCONFIRMED') await saveUnconfirmed(error.workerPid);
-      throw error;
-    }
-    await checkpoint('before_reply', { directory, round });
-    await putRecord(join(directory, 'reply.json'), { dispatch_sha256: hashJson(dispatch), raw });
-    await checkpoint('after_reply', { directory, round });
+    await dispatchJournaledModel({
+      dispatchFile,
+      replyFile: join(directory, 'reply.json'),
+      dispatchRecord: dispatch,
+      writeReply: raw => putRecord(join(directory, 'reply.json'), { dispatch_sha256: hashJson(dispatch), raw }),
+      capture: () => captureModel(policy, observation, timeout_ms),
+      checkpoint,
+      checkpointContext: { directory, round },
+      saveUnconfirmed,
+      emitBeforeReply: true,
+    });
   }
   requireSame(dispatch, { round, observation_sha256: observed, timeout_ms: Math.min(modelBudget.timeout_ms, remaining) }, 'dispatch identity');
   const receipt = await getRecord(join(source, 'reply.json'));
@@ -590,16 +569,7 @@ export async function runSearchExperiment({
   const release = await takeRun(out);
   try {
     requireSame(await readJson(join(out, 'launch.json')), launch, 'launch identity');
-    const stopped = join(out, 'model-stops');
-    await mkdir(stopped, { recursive: true });
-    for (const file of await readdir(stopped)) {
-      if (!file.endsWith('.json')) continue;
-      const guard = await getRecord(join(stopped, file));
-      if (guard.host !== hostname() || isAlive(guard.pid)) {
-        throw new Error(`Previous model termination remains unconfirmed: ${guard.host} PID ${guard.pid}`);
-      }
-    }
-    const saveUnconfirmed = pid => putRecord(join(stopped, `${randomUUID()}.json`), { pid, host: hostname() });
+    const saveUnconfirmed = await modelStoppageGuard(out);
     const request = await coreClient();
     const context = {};
     if (previous) {

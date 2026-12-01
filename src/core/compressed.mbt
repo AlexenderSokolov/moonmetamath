@@ -3,6 +3,134 @@
 // David A. Wheeler and mmverify.py contributors.
 
 ///|
+priv enum CompressedToken {
+  Index(Int32)
+  Save
+  Incomplete
+}
+
+///|
+fn walk_compressed_stream(
+  session : MMSession,
+  proof : Array[String],
+  start_chunk : Int32,
+  on_token : (CompressedToken, Int32, Int32) -> Result[Unit, MMError],
+) -> Result[Unit, MMError] {
+  let target = session.db.statements[session.target_index]
+  let mut accumulator = 0
+  let mut characters = 0
+  // First character of the still-open U-Y prefix, kept across chunks so an
+  // unfinished prefix at the end of the stream can still be located.
+  let mut prefix_chunk = -1
+  let mut prefix_character = -1
+  for chunk_index = start_chunk
+      chunk_index < proof.length()
+      chunk_index = chunk_index + 1 {
+    let chunk = proof[chunk_index]
+    for i = 0; i < chunk.length(); i = i + 1 {
+      if characters >= session.limits.max_operations {
+        return Err(
+          proof_character_error(
+            session,
+            proof_error(
+              target, "ResourceLimit", "Compressed character limit exceeded",
+            ),
+            chunk_index,
+            i,
+          ),
+        )
+      }
+      characters = characters + 1
+      let ch = chunk.code_unit_at(i).to_int()
+      if ch >= 65 && ch <= 84 {
+        let digit = ch - 64
+        if accumulator > (2147483647 - digit) / 20 {
+          return Err(
+            proof_character_error(
+              session,
+              proof_error(
+                target, "CompressedIntegerOverflow", "Compressed proof integer overflow",
+              ),
+              chunk_index,
+              i,
+            ),
+          )
+        }
+        let number = 20 * accumulator + digit
+        accumulator = 0
+        prefix_chunk = -1
+        prefix_character = -1
+        match on_token(Index(number), chunk_index, i) {
+          Ok(_) => ()
+          Err(err) => return Err(err)
+        }
+      } else if ch >= 85 && ch <= 89 {
+        let digit = ch - 84
+        if accumulator > (2147483647 - digit) / 5 {
+          return Err(
+            proof_character_error(
+              session,
+              proof_error(
+                target, "CompressedIntegerOverflow", "Compressed proof integer overflow",
+              ),
+              chunk_index,
+              i,
+            ),
+          )
+        }
+        if accumulator == 0 {
+          prefix_chunk = chunk_index
+          prefix_character = i
+        }
+        accumulator = 5 * accumulator + digit
+      } else if ch == 90 || ch == 63 {
+        if accumulator != 0 {
+          return Err(
+            proof_character_error(
+              session,
+              proof_error(
+                target, "DanglingCompressedPrefix", "Z or ? cannot interrupt an integer prefix",
+              ),
+              chunk_index,
+              i,
+            ),
+          )
+        }
+        let token = if ch == 90 { Save } else { Incomplete }
+        match on_token(token, chunk_index, i) {
+          Ok(_) => ()
+          Err(err) => return Err(err)
+        }
+      } else {
+        return Err(
+          proof_character_error(
+            session,
+            proof_error(
+              target, "InvalidCompressedCharacter", "Compressed proof contains a character outside A-Z or ?",
+            ),
+            chunk_index,
+            i,
+          ),
+        )
+      }
+    }
+  }
+  if accumulator != 0 {
+    return Err(
+      proof_character_error(
+        session,
+        proof_error(
+          target, "DanglingCompressedPrefix", "Compressed proof ends with an integer prefix",
+        ),
+        prefix_chunk,
+        prefix_character,
+      ),
+    )
+  }
+  Ok(())
+}
+
+///|
 fn execute_compressed(
   session : MMSession,
   proof : Array[String],
@@ -44,226 +172,39 @@ fn execute_compressed(
   at = at + 1
   // Validate the entire encoded stream before any unknown marker stops replay.
   // In particular U? is an unfinished number and ?! contains an illegal byte.
-  let mut syntax_prefix = 0
-  let mut syntax_characters = 0
-  // First character of the still-open U—Y prefix, kept across chunks so an
-  // unfinished prefix at the end of the stream can still be located.
-  let mut prefix_chunk = -1
-  let mut prefix_character = -1
-  for chunk_index = at
-      chunk_index < proof.length()
-      chunk_index = chunk_index + 1 {
-    let chunk = proof[chunk_index]
-    for i = 0; i < chunk.length(); i = i + 1 {
-      if syntax_characters >= session.limits.max_operations {
-        return Err(
-          proof_character_error(
-            session,
-            proof_error(
-              target, "ResourceLimit", "Compressed character limit exceeded",
-            ),
-            chunk_index,
-            i,
-          ),
-        )
-      }
-      syntax_characters = syntax_characters + 1
-      let ch = chunk.code_unit_at(i).to_int()
-      if ch >= 65 && ch <= 84 {
-        let digit = ch - 64
-        if syntax_prefix > (2147483647 - digit) / 20 {
-          return Err(
-            proof_character_error(
-              session,
-              proof_error(
-                target, "CompressedIntegerOverflow", "Compressed proof integer overflow",
-              ),
-              chunk_index,
-              i,
-            ),
-          )
-        }
-        syntax_prefix = 0
-        prefix_chunk = -1
-      } else if ch >= 85 && ch <= 89 {
-        let digit = ch - 84
-        if syntax_prefix > (2147483647 - digit) / 5 {
-          return Err(
-            proof_character_error(
-              session,
-              proof_error(
-                target, "CompressedIntegerOverflow", "Compressed proof integer overflow",
-              ),
-              chunk_index,
-              i,
-            ),
-          )
-        }
-        if syntax_prefix == 0 {
-          prefix_chunk = chunk_index
-          prefix_character = i
-        }
-        syntax_prefix = 5 * syntax_prefix + digit
-      } else if ch == 90 || ch == 63 {
-        if syntax_prefix != 0 {
-          return Err(
-            proof_character_error(
-              session,
-              proof_error(
-                target, "DanglingCompressedPrefix", "Z or ? cannot interrupt an integer prefix",
-              ),
-              chunk_index,
-              i,
-            ),
-          )
-        }
-      } else {
-        return Err(
-          proof_character_error(
-            session,
-            proof_error(
-              target, "InvalidCompressedCharacter", "Compressed proof contains a character outside A-Z or ?",
-            ),
-            chunk_index,
-            i,
-          ),
-        )
-      }
-    }
+  match walk_compressed_stream(session, proof, at, (_, _, _) => Ok(())) {
+    Ok(_) => ()
+    Err(err) => return Err(err)
   }
-  if syntax_prefix != 0 {
-    return Err(
-      proof_character_error(
-        session,
-        proof_error(
-          target, "DanglingCompressedPrefix", "Compressed proof ends with an integer prefix",
-        ),
-        prefix_chunk,
-        prefix_character,
-      ),
-    )
-  }
-  let mut accumulator = 0
-  let mut decoded_characters = 0
-  // First character of the open integer prefix in the decode pass, so a
-  // trailing unfinished prefix is reported where it started.
-  let mut decode_prefix_chunk = -1
-  let mut decode_prefix_character = -1
-  while at < proof.length() {
-    let chunk = proof[at]
-    for i = 0; i < chunk.length(); i = i + 1 {
-      if decoded_characters >= session.limits.max_operations {
-        return Err(
-          proof_character_error(
-            session,
-            proof_error(
-              target, "ResourceLimit", "Compressed character limit exceeded",
-            ),
-            at,
-            i,
-          ),
-        )
-      }
-      decoded_characters = decoded_characters + 1
-      let ch = chunk.code_unit_at(i).to_int()
-      if ch >= 65 && ch <= 84 {
-        let digit = ch - 64
-        if accumulator > (2147483647 - digit) / 20 {
-          return Err(
-            proof_character_error(
-              session,
-              proof_error(
-                target, "CompressedIntegerOverflow", "Compressed proof integer overflow",
-              ),
-              at,
-              i,
-            ),
-          )
-        }
-        let number = 20 * accumulator + digit
-        accumulator = 0
-        decode_prefix_chunk = -1
-        decode_prefix_character = -1
+  walk_compressed_stream(session, proof, at, (token, chunk_index, char_index) => {
+    match token {
+      Index(number) => {
         let op = if number <= labels.length() {
           ApplyLabel(labels[number - 1])
         } else {
           ReuseSaved(number - labels.length() - 1)
         }
         match execute_op(session, op) {
-          Ok(_) => ()
-          Err(err) => return Err(proof_character_error(session, err, at, i))
+          Ok(_) => Ok(())
+          Err(err) =>
+            Err(proof_character_error(session, err, chunk_index, char_index))
         }
-      } else if ch >= 85 && ch <= 89 {
-        let digit = ch - 84
-        if accumulator > (2147483647 - digit) / 5 {
-          return Err(
-            proof_character_error(
-              session,
-              proof_error(
-                target, "CompressedIntegerOverflow", "Compressed proof integer overflow",
-              ),
-              at,
-              i,
-            ),
-          )
-        }
-        if accumulator == 0 {
-          decode_prefix_chunk = at
-          decode_prefix_character = i
-        }
-        accumulator = 5 * accumulator + digit
-      } else if ch == 90 {
-        if accumulator != 0 {
-          return Err(
-            proof_character_error(
-              session,
-              proof_error(
-                target, "DanglingCompressedPrefix", "Z cannot interrupt an integer prefix",
-              ),
-              at,
-              i,
-            ),
-          )
-        }
+      }
+      Save =>
         match execute_op(session, SaveTop) {
-          Ok(_) => ()
-          Err(err) => return Err(proof_character_error(session, err, at, i))
+          Ok(_) => Ok(())
+          Err(err) =>
+            Err(proof_character_error(session, err, chunk_index, char_index))
         }
-      } else if ch == 63 {
-        return Err(
+      Incomplete =>
+        Err(
           proof_character_error(
             session,
             proof_error(target, "IncompleteProof", "Proof contains ?"),
-            at,
-            i,
+            chunk_index,
+            char_index,
           ),
         )
-      } else {
-        return Err(
-          proof_character_error(
-            session,
-            proof_error(
-              target, "InvalidCompressedCharacter", "Compressed proof contains a character outside A-Z or ?",
-            ),
-            at,
-            i,
-          ),
-        )
-      }
     }
-    at = at + 1
-  }
-  if accumulator != 0 {
-    return Err(
-      proof_character_error(
-        session,
-        proof_error(
-          target, "DanglingCompressedPrefix", "Compressed proof ends with an integer prefix",
-        ),
-        decode_prefix_chunk,
-        decode_prefix_character,
-      ),
-    )
-  }
-  Ok(())
+  })
 }

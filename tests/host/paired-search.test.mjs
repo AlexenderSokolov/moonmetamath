@@ -88,7 +88,7 @@ test('goal planning includes a late exact rule and submits only one alias of a s
 async function acceptCandidate(session, expectedLabels) {
   const candidate = data(await session.exportCandidate());
   assert.ok(candidate.text.includes(`verified-candidate $p t c $= ${expectedLabels.join(' ')} $.`));
-  const parent = join(root, '..', '.work', 'moonmetamath-paired-search', 'host-fixtures');
+  const parent = join(root, 'artifacts', 'host-tests', 'paired-search');
   await mkdir(parent, { recursive: true });
   const directory = await mkdtemp(join(parent, 'checked-'));
   const file = join(directory, 'candidate.mm');

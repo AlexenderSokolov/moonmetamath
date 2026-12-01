@@ -140,7 +140,7 @@ pub fn apply_label(
 fn apply_label_with_witness(
   session : MMSession,
   label : String,
-  witness? : (Json) -> Unit,
+  witness? : (MMRepairWitness) -> Unit,
 ) -> Result[MMStepEvent, MMError] {
   if session.mode != "construct" {
     return Err(

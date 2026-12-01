@@ -8,57 +8,41 @@ let repair_batch_limit = 64
 let repair_round_limit = 2
 
 ///|
+priv enum MMRepairWitness {
+  StackUnderflowWitness(Int32, Int32)
+  MismatchWitness(String, Int32, Array[String], Array[String])
+  DisjointWitness(String, String, String, String, String)
+}
+
+///|
+priv enum MMRepairFailure {
+  StepFailure(String, String, Int32, Int32, MMRepairWitness?)
+  ReplayDiagnostic(MMError)
+}
+
+///|
+priv enum MMRepairModeConfig {
+  LinearMode
+  SearchMode
+  PairedMode(String, Int32)
+}
+
+///|
+priv enum MMRepairMode {
+  Linear
+  Search(MMRepairSearch)
+  Paired(MMPairedRepair)
+}
+
+///|
 struct MMRepair {
   mut session : MMSession
-  search : MMRepairSearch?
-  paired : MMPairedRepair?
+  mode : MMRepairMode
   mut rounds : Int32
   mut work : Int32
   mut checkpoint : Int32?
-  mut failure : Json
+  mut failure : MMRepairFailure?
   mut stop_reason : String?
-}
-
-///|
-fn repair_tokens(values : Array[String]) -> Json {
-  let tokens : Array[String] = []
-  let mut truncated = values.length() > 64
-  for i in 0..<values.length().min(64) {
-    let token = values[i]
-    if token.length() > 256 {
-      // The Metamath input alphabet is ASCII, so this is also a byte limit.
-      tokens.push(token[:256].to_owned())
-      truncated = true
-    } else {
-      tokens.push(token)
-    }
-  }
-  jobject([
-    ("tokens", jstrings(tokens)),
-    ("token_count", jnumber(values.length())),
-    ("truncated", jbool(truncated)),
-  ])
-}
-
-///|
-fn repair_mismatch(
-  hypothesis : String,
-  stack_index : Int32,
-  expected : Array[String],
-  actual : Array[String],
-) -> Json {
-  let hypothesis_label = if hypothesis.length() > 256 {
-    hypothesis[:256].to_owned()
-  } else {
-    hypothesis
-  }
-  jobject([
-    ("hypothesis", jstring(hypothesis_label)),
-    ("hypothesis_truncated", jbool(hypothesis.length() > 256)),
-    ("stack_index", jnumber(stack_index)),
-    ("expected", repair_tokens(expected)),
-    ("actual", repair_tokens(actual)),
-  ])
 }
 
 ///|
@@ -76,33 +60,20 @@ fn apply_repair_label(
   session : MMSession,
   label : String,
   index : Int32,
-) -> Result[MMStepEvent, (MMError, Json)] {
-  let mut witness = Json::null()
+) -> Result[MMStepEvent, (MMError, MMRepairFailure)] {
+  let mut witness : MMRepairWitness? = None
   match
     apply_label_with_witness(session, label, witness=fn(payload) {
-      witness = payload
+      witness = Some(payload)
     }) {
     Ok(event) => Ok(event)
-    Err(err) => {
-      let rule = if label.length() > 256 {
-        label[:256].to_owned()
-      } else {
-        label
-      }
+    Err(err) =>
       Err(
         (
           err,
-          jobject([
-            ("code", jstring(err.code)),
-            ("rule", jstring(rule)),
-            ("rule_truncated", jbool(label.length() > 256)),
-            ("action_index", jnumber(index)),
-            ("successful_step_count", jnumber(session.labels.length())),
-            ("witness", witness),
-          ]),
+          StepFailure(err.code, label, index, session.labels.length(), witness),
         ),
       )
-    }
   }
 }
 
@@ -126,8 +97,7 @@ fn start_repair(
   target : String,
   limits : Limits,
   labels : Array[String],
-  search : MMRepairSearch?,
-  paired? : (String, Int32),
+  mode_config : MMRepairModeConfig,
 ) -> Result[MMRepair, MMError] {
   if labels.length() > repair_work_limit {
     return Err(wire_error("InputError", "Repair prefix exceeds work budget"))
@@ -147,16 +117,20 @@ fn start_repair(
     }
   }
   let complete = finish_repair_candidate(session)
+  let mode = match mode_config {
+    LinearMode => Linear
+    SearchMode =>
+      Search({ checkpoint_stack: None, attempts: [], selected_candidate: None, })
+    PairedMode(selection, path_limit) =>
+      Paired(new_paired_repair(session, selection, path_limit))
+  }
   Ok({
     session,
-    search,
-    paired: paired.map(options => {
-      new_paired_repair(session, options.0, options.1)
-    }),
+    mode,
     rounds: 0,
     work: labels.length(),
     checkpoint: None,
-    failure: Json::null(),
+    failure: None,
     stop_reason: if !complete && labels.length() == repair_work_limit {
       Some("work_limit")
     } else {
@@ -183,7 +157,7 @@ fn submit_repair(
   base : String,
   labels : Array[String],
 ) -> Result[Unit, MMError] {
-  if repair.search is Some(_) || repair.paired is Some(_) {
+  if !(repair.mode is Linear) {
     return Err(wire_error("InputError", "Search mode requires repair_try"))
   }
   if expected_round != repair.rounds + 1 || repair_state(repair) != "open" {
@@ -231,7 +205,7 @@ fn submit_repair(
       }
     }
   }
-  repair.failure = Json::null()
+  repair.failure = None
   let batch_start = session.labels.length()
   for index in 0..<labels.length() {
     if repair.work == repair_work_limit {
@@ -243,7 +217,7 @@ fn submit_repair(
     match apply_repair_label(session, label, index) {
       Ok(_) => if finish_repair_candidate(session) { break }
       Err((e, failure)) => {
-        repair.failure = failure
+        repair.failure = Some(failure)
         if is_resource_limit(e.code) {
           repair.stop_reason = Some("resource_limit")
         } else if session.labels.length() > batch_start {

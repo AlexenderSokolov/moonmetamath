@@ -116,11 +116,13 @@ function callCore(request, operation, fields) {
   return response.data;
 }
 
+const historyWorkRoot = () => resolve(root, process.env.MOONMETAMATH_HISTORY_WORK_DIR || join('..', '.work'));
+
 async function readFreshExclusions() {
   const excluded = new Set(['beta', 'eqtri', 'jca', 'luk-2', 'syl']);
   const history = [];
   for (const path of freshHistory) {
-    const file = join(root, '..', '.work', path);
+    const file = join(historyWorkRoot(), path);
     const bytes = await readFile(file).catch(error => {
       if (error.code === 'ENOENT') return null;
       throw error;
@@ -620,7 +622,7 @@ export async function freezeHarderWitness(out, { ruleProfile, screenNF = false }
   const slug = label => label.toLowerCase().replace(/[^a-z0-9]/g, '-');
   const reserved = new Set([...excluded].map(slug));
   for (const path of ['frozen/witness-pilot.json', 'frozen/witness-factorial.json', 'live-formal/cohort.json']) {
-    const file = join(root, '..', '.work', 'moonmetamath-witness-20261128', path);
+    const file = join(historyWorkRoot(), 'moonmetamath-witness-20261128', path);
     const bytes = await readFile(file);
     const { tasks } = JSON.parse(bytes);
     for (const task of tasks) reserved.add(task.id.slice(task.source_id.length + 1));
