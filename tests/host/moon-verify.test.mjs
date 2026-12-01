@@ -115,3 +115,30 @@ test('replay actually reruns a recorded compiler failure', async () => {
   assert.notEqual(checked.status, 0);
   assert.match(checked.stderr, /Expr Type Mismatch/i);
 });
+
+test('proposeContract records complete provenance metadata and DEFAULT_MODEL on model drafts', async () => {
+  const { directory, project } = await fixture();
+  const scan = join(directory, 'scan');
+  await cli(0, 'scan', '--project', project, '--out', scan);
+  const fakeCli = join(directory, 'fake-codex.mjs');
+  await writeFile(fakeCli, `
+    process.stdin.resume();
+    process.stdin.on('end', () => {
+      const suggestion = {
+        rely: 'n is an Int.',
+        guarantee: 'Returns n + 1.',
+        evidence: ['declaration'],
+        probe: { args: ['2'], expected: '3' },
+      };
+      console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(suggestion) } }));
+      console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 20, output_tokens: 10 } }));
+    });
+  `);
+  const out = join(directory, 'model-proposal');
+  await cli(0, 'propose', '--scan', scan, '--symbol', 'consumer/api.mbt#from_base', '--with-model', '--codex-js', fakeCli, '--out', out);
+  const draft = await getRecord(join(out, 'draft.json'));
+  assert.equal(draft.status, 'draft');
+  assert.equal(draft.provenance?.transport, 'official-codex-cli-chatgpt-auth');
+  assert.equal(typeof draft.provenance?.requested_model, 'string');
+  assert.equal(draft.provenance?.tools, 'disabled');
+});

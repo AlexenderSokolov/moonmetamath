@@ -172,15 +172,20 @@ fn goal_search(session : MMSession) -> GoalSearch {
   let selected : Array[GoalRule] = []
   selected.append(priority)
   let remaining_after_priority = (GOAL_RULE_LIMIT - selected.length()).max(0)
-  // Always keep syntax formation rules declared beyond the front window so
-  // large corpora preserve grammar coverage alongside foundational and recent lemmas.
-  let syntax_keep = late_syntax.length().min(remaining_after_priority)
-  let non_syntax_budget = remaining_after_priority - syntax_keep
-  let front_keep = if tail_indices.is_empty() {
-    front.length().min(non_syntax_budget)
+  // Always keep syntax formation rules declared beyond the front window while
+  // reserving room for both foundational assertions and trailing recent lemmas.
+  let syntax_keep = if tail_indices.is_empty() {
+    late_syntax.length().min(remaining_after_priority)
   } else {
-    front.length().min(non_syntax_budget.min(GOAL_FRONT_RULE_CAP))
+    late_syntax.length().min(remaining_after_priority / 2)
   }
+  let non_syntax_budget = remaining_after_priority - syntax_keep
+  let tail_reserve = if tail_indices.is_empty() {
+    0
+  } else {
+    tail_indices.length().min(non_syntax_budget / 2)
+  }
+  let front_keep = front.length().min(non_syntax_budget - tail_reserve)
   selected.append(front[:front_keep])
   selected.append(late_syntax[:syntax_keep])
   let tail_budget = (GOAL_RULE_LIMIT - selected.length()).max(0)
@@ -332,8 +337,8 @@ fn last_top_level_index(tokens : Array[String], target : String) -> Int32? {
     match token {
       "(" | "[" | "{" => depth += 1
       ")" | "]" | "}" => if depth > 0 { depth -= 1 }
-      "\\" => in_binder = true
-      "." => in_binder = false
+      "\\" => if depth == 0 { in_binder = true }
+      "." => if depth == 0 { in_binder = false }
       _ => if depth == 0 && !in_binder && token == target { found = Some(i) }
     }
   }
@@ -439,9 +444,9 @@ fn goal_disjoint(
   for pair in rule.decl.disjoint {
     let left = goal_binding(subst, pair.0).unwrap_or([])
     let right = goal_binding(subst, pair.1).unwrap_or([])
-    for x in expr_variables(left, search.target.active_variables) {
-      for y in expr_variables(right, search.target.active_variables) {
-        if x == y || !has_disjoint(search.target.active_disjoint, x, y) {
+    for x in expr_variables_map(left, search.target.active_variables_map) {
+      for y in expr_variables_map(right, search.target.active_variables_map) {
+        if x == y || !has_disjoint_map(search.target.active_disjoint_map, x, y) {
           return false
         }
       }
@@ -910,6 +915,7 @@ fn find_goal_proof_step(
     return (Some([]), true)
   }
   let key = expr_key(goal)
+  let mut syntax_complete = true
   if stack.is_empty() {
     for active in search.active {
       if active.expression == goal {
@@ -928,14 +934,15 @@ fn find_goal_proof_step(
       return goal_syntax_step(search, goal, syntax_depth)
     }
     if search.formula_grammar && !root && goal.length() > 0 {
-      let (proof, _) = goal_syntax_step(search, goal, syntax_depth)
+      let (proof, sub_complete) = goal_syntax_step(search, goal, syntax_depth)
       if proof is Some(_) {
         return (proof, true)
       }
+      syntax_complete = sub_complete
     }
   }
   if depth == 0 || goal.is_empty() || goal.length() > 128 {
-    return (None, true)
+    return (None, syntax_complete)
   }
   if search.expanded >= search.expansion_limit {
     return (None, false)
@@ -953,7 +960,7 @@ fn find_goal_proof_step(
     return (None, false)
   }
   search.visiting[state_key] = true
-  let mut complete = true
+  let mut complete = syntax_complete
   let options = match search.alternatives.get(options_key) {
     Some(value) => value
     None => {
@@ -1156,7 +1163,7 @@ fn goal_plan_json(repair : MMRepair) -> Json {
         base_limit
       } else {
         let share = remaining_budget / (depth_count - depth_index)
-        (search.expanded + share.max(64)).min(base_limit)
+        (search.expanded + share.max(1)).min(base_limit)
       }
       search.expansion_limit = depth_limit
       found = find_goal_proof(search, goal, stack, depth, root=true)

@@ -122,12 +122,12 @@ fn repair_stack_json(summary : RepairStackSummary) -> Json {
 ///|
 fn repair_tokens_json(values : Array[String]) -> Json {
   let tokens : Array[String] = []
-  let mut truncated = values.length() > 64
-  for i in 0..<values.length().min(64) {
+  let mut truncated = values.length() > WIRE_MAX_EXPRESSION_TOKENS
+  for i in 0..<values.length().min(WIRE_MAX_EXPRESSION_TOKENS) {
     let token = values[i]
-    if token.length() > 256 {
+    if token.length() > WIRE_MAX_TOKEN_BYTES {
       // The Metamath input alphabet is ASCII, so this is also a byte limit.
-      tokens.push(token[:256].to_owned())
+      tokens.push(token[:WIRE_MAX_TOKEN_BYTES].to_owned())
       truncated = true
     } else {
       tokens.push(token)
@@ -147,14 +147,14 @@ fn repair_mismatch_json(
   expected : Array[String],
   actual : Array[String],
 ) -> Json {
-  let hypothesis_label = if hypothesis.length() > 256 {
-    hypothesis[:256].to_owned()
+  let hypothesis_label = if hypothesis.length() > WIRE_MAX_TOKEN_BYTES {
+    hypothesis[:WIRE_MAX_TOKEN_BYTES].to_owned()
   } else {
     hypothesis
   }
   jobject([
     ("hypothesis", jstring(hypothesis_label)),
-    ("hypothesis_truncated", jbool(hypothesis.length() > 256)),
+    ("hypothesis_truncated", jbool(hypothesis.length() > WIRE_MAX_TOKEN_BYTES)),
     ("stack_index", jnumber(stack_index)),
     ("expected", repair_tokens_json(expected)),
     ("actual", repair_tokens_json(actual)),
@@ -397,7 +397,8 @@ fn dispatch_repair(
   limits : Limits,
 ) -> Result[(Json, Json, Array[MMError]), MMError] {
   if op == "repair_start" {
-    if engine.sessions.length() + engine.repairs.length() >= 64 {
+    if engine.sessions.length() + engine.repairs.length() >=
+      WIRE_MAX_SESSION_HANDLES {
       return Err(
         wire_error(
           "ResourceLimit", "Session handle limit reached; reset context",

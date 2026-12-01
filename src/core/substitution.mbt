@@ -44,13 +44,30 @@ fn bounded_substitute(
 }
 
 ///|
-fn expr_variables(
+fn expr_variables_map(
   expr : Array[String],
-  active : Array[String],
+  active : Map[String, Bool],
 ) -> Array[String] {
+  let len = expr.length()
+  if len == 0 {
+    return []
+  }
+  if len == 1 {
+    return if active.contains(expr[0]) { [expr[0]] } else { [] }
+  }
   let vars : Array[String] = []
+  if len <= 8 {
+    for token in expr {
+      if active.contains(token) && !vars.contains(token) {
+        vars.push(token)
+      }
+    }
+    return vars
+  }
+  let seen : Map[String, Bool] = Map([])
   for token in expr {
-    if active.contains(token) && !vars.contains(token) {
+    if active.contains(token) && !seen.contains(token) {
+      seen.set(token, true)
       vars.push(token)
     }
   }
@@ -58,10 +75,10 @@ fn expr_variables(
 }
 
 ///|
-fn has_disjoint(
-  pairs : Array[(String, String)],
+fn has_disjoint_map(
+  pairs : Map[(String, String), Bool],
   x : String,
   y : String,
 ) -> Bool {
-  pairs.any(pair => (pair.0 == x && pair.1 == y) || (pair.0 == y && pair.1 == x))
+  pairs.contains(pair_canonical(x, y))
 }

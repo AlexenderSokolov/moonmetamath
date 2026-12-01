@@ -103,3 +103,54 @@ test('worker manager isolates failed swaps, checks schema-1 protocol, and cancel
   assert.equal(invalidated, 1);
   assert.equal(manager.epoch, 1);
 });
+
+test('worker manager release isolates per-handle failures and concurrent swaps terminate superseded candidates', async () => {
+  const created = [];
+  const calls = [];
+  let releaseSecond;
+  const manager = createWorkerManager({
+    createWorker: () => {
+      const id = created.length;
+      const worker = makeFakeWorker((message, reply) => {
+        calls.push([id, message.operation]);
+        if (id === 0) {
+          queueMicrotask(() => {
+            if (message.operation === 'repair_close') {
+              reply({ schema_version: 1, request_id: message.request_id, operation: message.operation,
+                status: 'error', diagnostics: [{ code: 'UnknownRepair', message: 'already closed' }] });
+            } else {
+              reply({ schema_version: 1, request_id: message.request_id, operation: message.operation, status: 'ok', data: {} });
+            }
+          });
+        } else if (id === 1) {
+          // Hang until superseded by concurrent swap.
+          releaseSecond = () => reply({ schema_version: 1, request_id: message.request_id, operation: message.operation, status: 'ok', data: {} });
+        } else if (id === 2) {
+          queueMicrotask(() => reply({ schema_version: 1, request_id: message.request_id, operation: message.operation, status: 'ok', data: { ok: 2 } }));
+        }
+      });
+      created.push(worker);
+      return worker;
+    },
+  });
+
+  await manager.runAtomicSwap(manager.epoch, async (_c, call) => call('load', {}), () => {});
+  await manager.release(manager.active, 's-1', 'db-1', 'r-1');
+  assert.deepEqual(calls.filter(([id]) => id === 0).map(([, op]) => op), ['load', 'repair_close', 'close_session', 'unload_database']);
+
+  const firstSwap = manager.runAtomicSwap(manager.epoch, async (_c, call) => call('load', {}), () => {});
+  const secondSwap = manager.runAtomicSwap(manager.epoch, async (_c, call) => call('load', {}), () => {});
+  await assert.rejects(firstSwap, /已取消|终止/);
+  await secondSwap;
+  assert.equal(created[1].terminated, true);
+  assert.equal(created[2].terminated, false);
+  // Stale expectedEpoch rejects before terminating or spawning any worker.
+  const beforeCount = created.length;
+  await assert.rejects(
+    manager.runAtomicSwap(manager.epoch - 1, async () => assert.fail('must not run'), () => {}),
+    /已取消/,
+  );
+  assert.equal(created.length, beforeCount);
+  assert.equal(created[2].terminated, false);
+  releaseSecond?.();
+});

@@ -110,3 +110,18 @@ test "goal_search does not poison negative caches when a search aborts from visi
   search.visiting.remove("|- a")
   assert_true(find_goal_proof(search, ["|-", "b"], [], 2) is Some(_))
 }
+
+///|
+test "last_top_level_index ignores set-difference backslash inside parentheses" {
+  assert_eq(
+    last_top_level_index(["|-", "(", "A", "\\", "B", ")", ":", "X"], ":"),
+    Some(6),
+  )
+  assert_eq(
+    last_top_level_index(
+      ["|-", "\\", "x", ":", "(", "A", ".", "B", ")", ".", "T", ":", "U"],
+      ":",
+    ),
+    Some(11),
+  )
+}

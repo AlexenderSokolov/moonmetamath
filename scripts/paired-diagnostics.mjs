@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { coreClient } from '../bin/host.mjs';
 import { LIMITS, SEARCH_REPAIR_INSTRUCTIONS, SEARCH_REPAIR_RESPONSE_SCHEMA,
   validateSearchRepairResponse } from '../bin/ai-policy.mjs';
-import { codexPolicy, decodeCodexReceipt } from '../bin/ai-transport.mjs';
+import { codexPolicy, decodeCodexReceipt, DEFAULT_MODEL } from '../bin/ai-transport.mjs';
 import { openRepairTask, requireFrozenCandidate } from '../bin/repair-experiment.mjs';
 import { captureModel } from '../bin/repair-search-experiment.mjs';
 import { getRecord, hashBytes, hashJson, publish, putRecord, takeRun } from '../bin/repair-search-journal.mjs';
@@ -20,7 +20,7 @@ const run = resolve(runArg);
 const cohortBytes = await readFile(resolve(sourceArg));
 const { tasks } = JSON.parse(cohortBytes);
 if (tasks.length !== 4) throw new Error('Expected four frozen diagnostic tasks');
-const model = 'gpt-6.1-sol';
+const model = DEFAULT_MODEL;
 const exactArrayInstructions = SEARCH_REPAIR_INSTRUCTIONS
   .replace('Use at most candidate_limit candidates', 'Return exactly two nonempty candidates') +
   ' Each plan can be checked on its own. On the same base they must differ before either sequence ends.';

@@ -136,7 +136,9 @@ fn execute_compressed(
   proof : Array[String],
 ) -> Result[Unit, MMError] {
   let target = session.db.statements[session.target_index]
-  let labels = target.hypotheses.copy()
+  let decls : Array[MMDecl] = target.hypothesis_indices.map(idx => {
+    session.db.statements[idx]
+  })
   let mut at = 1
   while at < proof.length() && proof[at] != ")" {
     if target.hypotheses.contains(proof[at]) {
@@ -151,11 +153,11 @@ fn execute_compressed(
       )
     }
     // Reject unused bad labels as well as bad labels actually reached later.
-    match checked_label(session, proof[at]) {
-      Ok(_) => ()
+    let checked = match checked_label(session, proof[at]) {
+      Ok(decl) => decl
       Err(err) => return Err(proof_token_error(session, err, at))
     }
-    labels.push(proof[at])
+    decls.push(checked)
     at = at + 1
   }
   if at >= proof.length() {
@@ -179,10 +181,10 @@ fn execute_compressed(
   walk_compressed_stream(session, proof, at, (token, chunk_index, char_index) => {
     match token {
       Index(number) => {
-        let op = if number <= labels.length() {
-          ApplyLabel(labels[number - 1])
+        let op = if number <= decls.length() {
+          ApplyDecl(decls[number - 1])
         } else {
-          ReuseSaved(number - labels.length() - 1)
+          ReuseSaved(number - decls.length() - 1)
         }
         match execute_op(session, op) {
           Ok(_) => Ok(())

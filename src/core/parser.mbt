@@ -125,7 +125,7 @@ fn parse_file(
   }
   state.visited.set(source, true)
   let (scanner, token_count) = match
-    prepare_scanner(source, text, state.limits) {
+    prepare_scanner(source, text, state.limits, validated=true) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
@@ -211,18 +211,32 @@ fn parse_file(
         Some((v, h, d, _)) => {
           if env.variables.length() > v {
             env.variables_snapshot = None
+            env.variables_map_snapshot = None
           }
           while env.variables.length() > v {
-            ignore(env.variables.pop())
+            match env.variables.pop() {
+              Some(variable) => env.active_variables_set.remove(variable)
+              None => ()
+            }
           }
           if env.hypotheses.length() > h {
             env.hypotheses_snapshot = None
+            env.hypotheses_map_snapshot = None
           }
           while env.hypotheses.length() > h {
-            ignore(env.hypotheses.pop())
+            match env.hypotheses.pop() {
+              Some(idx) => {
+                let hyp = env.statements[idx]
+                if hyp.kind == "$f" {
+                  env.active_f_map.remove(hyp.expression[1])
+                }
+              }
+              None => ()
+            }
           }
           if env.disjoint.length() > d {
             env.disjoint_snapshot = None
+            env.disjoint_map_snapshot = None
           }
           while env.disjoint.length() > d {
             match env.disjoint.pop() {
@@ -342,9 +356,10 @@ fn parse_file(
               ),
             )
           }
-          env.constants.set(symbol, true)
+          env.constants.set(symbol, env.statements.length())
         } else {
-          if env.constants.contains(symbol) || env.variables.contains(symbol) {
+          if env.constants.contains(symbol) ||
+            env.active_variables_set.contains(symbol) {
             return Err(
               token_error(
                 first, "duplicate_symbol", "Variable conflicts with an active mathematical symbol",
@@ -352,8 +367,10 @@ fn parse_file(
             )
           }
           env.ever_variables.set(symbol, true)
+          env.active_variables_set.set(symbol, true)
           env.variables.push(symbol)
           env.variables_snapshot = None
+          env.variables_map_snapshot = None
         }
       }
     } else if kind == "$d" {
@@ -364,22 +381,26 @@ fn parse_file(
           ),
         )
       }
-      for a in 0..<expression.length() {
-        if !env.variables.contains(expression[a]) {
+      let seen : Map[String, Bool] = Map([])
+      for symbol in expression {
+        if !env.active_variables_set.contains(symbol) {
           return Err(
             token_error(
               first, "invalid_disjoint", "$d requires active variables",
             ),
           )
         }
+        if seen.contains(symbol) {
+          return Err(
+            token_error(
+              first, "invalid_disjoint", "$d variables must be distinct",
+            ),
+          )
+        }
+        seen.set(symbol, true)
+      }
+      for a in 0..<expression.length() {
         for b in (a + 1)..<expression.length() {
-          if expression[a] == expression[b] {
-            return Err(
-              token_error(
-                first, "invalid_disjoint", "$d variables must be distinct",
-              ),
-            )
-          }
           if state.disjoint_operations >= state.limits.max_operations {
             return Err(
               token_error(
@@ -393,6 +414,7 @@ fn parse_file(
             env.disjoint_set.set(pair, true)
             env.disjoint.push(pair)
             env.disjoint_snapshot = None
+            env.disjoint_map_snapshot = None
           }
         }
       }
@@ -412,7 +434,7 @@ fn parse_file(
         )
       }
       let variable = expression[1]
-      if !env.variables.contains(variable) {
+      if !env.active_variables_set.contains(variable) {
         return Err(
           token_error(
             first, "undeclared_symbol", "$f requires an active variable",
@@ -563,6 +585,8 @@ pub fn parse_sources_with_limits(
         statements: env.statements,
         theorem_indices,
         labels: env.labels,
+        constants: env.constants,
+        ever_variables: env.ever_variables,
         entry,
         sources: normalized,
       })

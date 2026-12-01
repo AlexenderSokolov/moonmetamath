@@ -9,7 +9,10 @@ const port = Number(at < 0 ? 4173 : process.argv[at + 1]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid --port');
 const origins = new Set(['127.0.0.1', 'localhost'].map(host => new URL(`http://${host}:${port}`).origin));
 const publicDirectories = ['web', 'dist', 'tests/fixtures/upstream/set-mm', 'examples/exercises']
-  .map(directory => resolve(root, directory) + sep);
+  .map(directory => {
+    const target = resolve(root, directory);
+    try { return realpathSync(target) + sep; } catch { return target + sep; }
+  });
 const mime = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.mm': 'text/plain; charset=us-ascii', '.json': 'application/json; charset=utf-8', '.wasm': 'application/wasm' };
@@ -90,11 +93,18 @@ createServer({ requestTimeout: 30000, headersTimeout: 10000 }, (req, res) => {
       throw new Error('Not public');
     }
     const file = realpathSync(resolve(root, '.' + pathname));
+    const stat = statSync(file);
     if (!publicDirectories.some(directory => file.startsWith(directory)) ||
-        basename(file).toLowerCase() === 'peano.mm' || !statSync(file).isFile()) throw new Error('Not public');
+        basename(file).toLowerCase() === 'peano.mm' || !stat.isFile()) throw new Error('Not public');
+    const headers = { ...responseHeaders, 'Content-Type': mime[extname(file)] ?? 'application/octet-stream' };
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+      res.end();
+      return;
+    }
     const data = readFileSync(file);
-    res.writeHead(200, { ...responseHeaders, 'Content-Type': mime[extname(file)] ?? 'application/octet-stream' });
-    res.end(req.method === 'HEAD' ? undefined : data);
+    res.writeHead(200, { ...headers, 'Content-Length': data.length });
+    res.end(data);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
   }

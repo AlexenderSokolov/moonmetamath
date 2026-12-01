@@ -377,4 +377,15 @@ test('paired report tracks cross-round alternative completions, held lineage aft
   const heldReport = pairedReport(arms.map(heldRow), arms, 'offline');
   assert.equal(heldReport.summary.arms.evidence_two.completed_on_alternative, 1);
   assert.equal(heldReport.witnessTrials.find(t => t.arm === 'evidence_two').alternative_c_valid, true);
+
+  // Completing on a held unexpanded secondary path's shared checkpoint alias must NOT credit the alternative path.
+  const heldCheckpointAliasRow = arm => {
+    const row = heldRow(arm);
+    row.rounds[1].proposal.candidates[0].base = 'checkpoint';
+    row.rounds[1].result.attempts[0] = { path_id: 'p2-hold-1', base_id: 'b1', base: 'checkpoint', attempted: 1, evidence: 'resolved', result_path_id: 'p3-0' };
+    return row;
+  };
+  const aliasHeldReport = pairedReport(arms.map(heldCheckpointAliasRow), arms, 'offline');
+  assert.equal(aliasHeldReport.summary.arms.evidence_two.completed_on_alternative, 0);
+  assert.equal(aliasHeldReport.witnessTrials.find(t => t.arm === 'evidence_two').alternative_c_valid, false);
 });

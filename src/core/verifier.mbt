@@ -19,29 +19,31 @@ fn execute_proof(session : MMSession) -> Result[Unit, MMError] {
   }
   // Validate every label before executing up to the first unknown step.
   // An unknown marker does not make malformed labels or forward references legal.
+  let checked_decls : Array[MMDecl?] = Array::make(target.proof.length(), None)
   for index = 0; index < target.proof.length(); index = index + 1 {
     let label = target.proof[index]
     if label != "?" {
       match checked_label(session, label) {
-        Ok(_) => ()
+        Ok(decl) => checked_decls[index] = Some(decl)
         Err(err) => return Err(proof_token_error(session, err, index))
       }
     }
   }
   for index = 0; index < target.proof.length(); index = index + 1 {
-    let label = target.proof[index]
-    if label == "?" {
-      return Err(
-        proof_token_error(
-          session,
-          proof_error(target, "IncompleteProof", "Proof contains ?"),
-          index,
-        ),
-      )
-    }
-    match execute_op(session, ApplyLabel(label)) {
-      Ok(_) => ()
-      Err(err) => return Err(proof_token_error(session, err, index))
+    match checked_decls[index] {
+      None =>
+        return Err(
+          proof_token_error(
+            session,
+            proof_error(target, "IncompleteProof", "Proof contains ?"),
+            index,
+          ),
+        )
+      Some(decl) =>
+        match execute_op(session, ApplyDecl(decl)) {
+          Ok(_) => ()
+          Err(err) => return Err(proof_token_error(session, err, index))
+        }
     }
   }
   Ok(())
@@ -50,7 +52,7 @@ fn execute_proof(session : MMSession) -> Result[Unit, MMError] {
 ///|
 pub fn verify_database(db : MMDatabase, limits : Limits) -> MMReport {
   if !valid_limits(limits) {
-    let proof_count = db.statements.filter(decl => decl.kind == "$p").length()
+    let proof_count = db.theorem_indices.length()
     return {
       outcome: "resource_limit",
       complete: false,
@@ -80,11 +82,8 @@ pub fn verify_database(db : MMDatabase, limits : Limits) -> MMReport {
   let mut not_checked_count = 0
   let mut resource_limit = false
   let mut operations = 0
-  for index = 0; index < db.statements.length(); index = index + 1 {
+  for index in db.theorem_indices {
     let decl = db.statements[index]
-    if decl.kind != "$p" {
-      continue
-    }
     // Source and proof are immutable. A later bounded attempt cannot revoke
     // established evidence, but this report counts only the current attempt.
     let previously_verified = decl.status == "verified"

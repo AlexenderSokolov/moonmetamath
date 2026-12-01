@@ -631,12 +631,10 @@ fn dispatch_database_op(
         }
       }
     } else {
-      for decl in db.statements {
-        if decl.kind != "$p" ||
-          (
-            !decl.label.contains(query) &&
-            !decl.expression.join(" ").contains(query)
-          ) {
+      for index in db.theorem_indices {
+        let decl = db.statements[index]
+        if !decl.label.contains(query) &&
+          !decl.expression.join(" ").contains(query) {
           continue
         }
         if total >= offset && theorems.length() < limit {
@@ -659,18 +657,17 @@ fn dispatch_database_op(
   }
   if op == "list" {
     let theorems : Array[Json] = []
-    for decl in db.statements {
-      if decl.kind == "$p" {
-        theorems.push(
-          jobject([
-            ("label", jstring(decl.label)),
-            ("decl_id", jnumber(decl.order)),
-            ("status", jstring(decl.status)),
-            ("goal", jstrings(decl.expression)),
-            ("proof", jstrings(decl.proof)),
-          ]),
-        )
-      }
+    for index in db.theorem_indices {
+      let decl = db.statements[index]
+      theorems.push(
+        jobject([
+          ("label", jstring(decl.label)),
+          ("decl_id", jnumber(decl.order)),
+          ("status", jstring(decl.status)),
+          ("goal", jstrings(decl.expression)),
+          ("proof", jstrings(decl.proof)),
+        ]),
+      )
     }
     return Ok(
       (jobject([("theorems", Json::array(theorems))]), Json::null(), []),

@@ -107,7 +107,7 @@ function renderControls() {
     ? (state.replay ? state.position : 0) : (repair?.view || state.view)?.successful_step_count || 0;
   $('step-count').textContent = `${steps} 步已确认`;
   $('proof-grid').hidden = !!repair;
-  renderRepair(state.repair?.data, busy || !construct, state.repair);
+  renderRepair(state.repair?.data, busy || !construct || (!repair && !open), state.repair);
   for (const node of document.querySelectorAll('.theorem-item')) node.disabled = busy || !state.db;
   for (const node of document.querySelectorAll('.hypothesis')) node.disabled = busy || !open;
   for (const node of document.querySelectorAll('.rule-item')) node.disabled = busy || !active;
@@ -115,7 +115,7 @@ function renderControls() {
 
 function clearPreview() { $('preview-output').hidden = true; $('preview-output').replaceChildren(); }
 
-function renderRules() {
+function renderRules({ controls = true } = {}) {
   $('rules-list').replaceChildren();
   for (const rule of state.rules) {
     const button = element('button', `rule-item${state.rule?.label === rule.label ? ' selected' : ''}`);
@@ -142,7 +142,7 @@ function renderRules() {
     detail.append(element('div', 'detail-label', '结论'), element('div', 'math', expression(rule.conclusion)), element('div', 'detail-label', '$d 不交变量约束'));
     detail.append(element('p', 'math', rule.disjoint.length ? rule.disjoint.map((pair) => pair.join(' ≠ ')).join('；') : '无'));
   }
-  renderControls();
+  if (controls) renderControls();
 }
 
 async function searchRules(offset = 0) {
@@ -176,7 +176,7 @@ function revealTargetPage() {
   state.theoremOffset = index < 0 ? 0 : Math.floor(index / THEOREM_PAGE_SIZE) * THEOREM_PAGE_SIZE;
 }
 
-function renderTheorems() {
+function renderTheorems({ controls = true } = {}) {
   $('theorem-count').textContent = String(state.theorems.length);
   const matches = matchingTheorems();
   state.theoremMatches = matches.length;
@@ -197,7 +197,7 @@ function renderTheorems() {
   $('theorems-page').textContent = matches.length
     ? `${state.theoremOffset / THEOREM_PAGE_SIZE + 1} / ${Math.ceil(matches.length / THEOREM_PAGE_SIZE)} 页 · ${matches.length} 条`
     : '0 / 0 页 · 0 条';
-  renderControls();
+  if (controls) renderControls();
 }
 
 function renderView(view = state.view, events = state.events) {
@@ -286,13 +286,14 @@ async function refreshList() {
   renderTheorems();
 }
 
-async function prepareTarget(client, database, theorem, epoch) {
+async function prepareTarget(client, database, theorem, epoch, { ignoreFilters = false } = {}) {
   let session = null;
   try {
     const started = await requestClient(client, 'start', { database_id: database, target_label: theorem.label });
     session = started.data.session_id;
     const rules = await requestClient(client, 'rules', { database_id: database, target_label: theorem.label,
-      query: $('rule-query').value.trim(), typecode: $('rule-typecode').value.trim(), offset: 0, limit: RULE_PAGE_SIZE });
+      query: ignoreFilters ? '' : $('rule-query').value.trim(),
+      typecode: ignoreFilters ? '' : $('rule-typecode').value.trim(), offset: 0, limit: RULE_PAGE_SIZE });
     requireCurrent(epoch, client);
     return { session, view: started.data.view, rules: rules.data };
   } catch (error) {
@@ -317,8 +318,8 @@ function commitTarget(theorem, prepared) {
   $('replay-controls').hidden = true;
   $('new-goal-expression').value = expression(state.view?.goal);
   revealTargetPage();
-  renderTheorems();
-  renderRules();
+  renderTheorems({ controls: false });
+  renderRules({ controls: false });
   renderCurrentView();
 }
 
@@ -339,7 +340,7 @@ async function loadBundle(bundle) {
     const verified = await call('verify', { database_id: database });
     const listed = await readTheorems(call, database);
     const theorem = listed.data.theorems[0] || null;
-    const prepared = theorem ? await prepareTarget(candidate, database, theorem, epoch) : null;
+    const prepared = theorem ? await prepareTarget(candidate, database, theorem, epoch, { ignoreFilters: true }) : null;
     return { loaded, database, verified, listed, theorem, prepared };
   }, ({ loaded, database, verified, listed, theorem, prepared }) => {
     state.db = database;
@@ -347,6 +348,8 @@ async function loadBundle(bundle) {
     state.theorems = listed.data.theorems;
     $('database-info').textContent = `${bundle.entry} · ${bundle.sources.length} 个源文件 · ${loaded.data.declaration_count} 条声明`;
     $('search').value = '';
+    $('rule-query').value = '';
+    $('rule-typecode').value = '';
     renderReport(verified);
     commitTarget(theorem, prepared);
   });

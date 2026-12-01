@@ -1,6 +1,6 @@
 import { readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { codexPolicy, decodeCodexReceipt } from '../bin/ai-transport.mjs';
+import { codexPolicy, decodeCodexReceipt, DEFAULT_MODEL } from '../bin/ai-transport.mjs';
 import { hashBytes, hashJson, putRecord } from '../bin/repair-search-journal.mjs';
 import { execute, localFile } from './moon-verify-source.mjs';
 
@@ -139,11 +139,11 @@ export async function proposeContract({ scan, snapshot, out, symbolId, model }) 
   }
   if (!types) throw new Error('Choose a function with a supported first-order scalar probe signature.');
   const cliBytes = await readFile(model);
-  await putRecord(join(out, 'proposal-dispatch.json'), { model: 'gpt-6.1-sol', effort: 'low', timeout_ms: 120000,
+  await putRecord(join(out, 'proposal-dispatch.json'), { model: DEFAULT_MODEL, effort: 'low', timeout_ms: 120000,
     codex_cli_sha256: hashBytes(cliBytes), query_sha256: hashJson(observation) });
   let raw;
   try {
-    const run = codexPolicy({ cli: model, instructions, responseSchema: draftSchema, captureReceipt: true });
+    const run = codexPolicy({ cli: model, model: DEFAULT_MODEL, instructions, responseSchema: draftSchema, captureReceipt: true });
     raw = await run(observation, { timeout_ms: 120000 });
   } catch (error) {
     const draft = { ...base, source: 'model', status: 'tool_error', diagnostic: error.message, model_calls: 1 };
@@ -153,12 +153,20 @@ export async function proposeContract({ scan, snapshot, out, symbolId, model }) 
   await putRecord(join(out, 'proposal-reply.json'), raw);
   let draft;
   try {
-    const { response, usage, provenance } = decodeCodexReceipt(raw);
+    const { response, usage } = decodeCodexReceipt(raw);
     if (!exact(response, ['rely','guarantee','evidence','probe']) ||
         ![response.rely, response.guarantee].every(text => typeof text === 'string' && text.trim() && text.length <= 2000) ||
         !Array.isArray(response.evidence) || response.evidence.length < 1 || response.evidence.length > 7 ||
         response.evidence.some(key => !excerptRanges.some(span => span.id === key))) throw new Error('Model proposal did not bind to a supplied source range.');
     renderProbe(symbol, scan.graph, response.probe, 'draft');
+    const provenance = {
+      transport: raw.transport,
+      requested_model: DEFAULT_MODEL,
+      reasoning_effort: 'low',
+      backend_model: 'not_exposed',
+      tools: 'disabled',
+      ephemeral: true,
+    };
     draft = { ...base, source: 'model', suggestion: response,
       evidence: excerptRanges.filter(span => response.evidence.includes(span.id)), usage, provenance, model_calls: 1 };
   } catch (error) {

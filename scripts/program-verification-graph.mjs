@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 const symbolPattern = /\bfn(?:\[[^\]]*\])?\s+([a-zA-Z_]\w*(?:::[a-zA-Z_]\w*)?)(?=\s*\()/;
@@ -34,6 +34,7 @@ function outputOf(result, operation) {
 }
 
 export function extractProgramGraph(root, seeds, runMoon) {
+  const canonicalRoot = realpathSync(root);
   outputOf(runMoon('check', ['check', '--frozen', '--target', 'js']), 'check');
   const files = new Map();
   const symbols = new Map();
@@ -67,11 +68,14 @@ export function extractProgramGraph(root, seeds, runMoon) {
     const declared = references.match(/^Found (\d+) references? for symbol /m);
     if (!declared || Number(declared[1]) !== locations.length) throw new Error(`Unrecognized references output: ${symbol.id}`);
     for (const [, path, lineText, columnText] of locations) {
-      const file = relative(root, path).split(sep).join('/');
+      let resolved = path;
+      try { resolved = realpathSync(path); } catch {}
+      const file = relative(canonicalRoot, resolved).split(sep).join('/');
       if (!isProduction(file)) continue;
       const line = Number(lineText);
       const caller = load(file).functions.find(fn => fn.line <= line && line <= fn.end);
       visit(caller);
+      if (caller.id === symbol.id && line === symbol.line) continue;
       calls.push({ caller: caller.id, callee: symbol.id, file, line, column: Number(columnText) });
     }
   }

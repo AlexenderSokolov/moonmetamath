@@ -21,10 +21,14 @@ pub struct MMDecl {
   priv proof : Array[String]
   priv order : Int32
   priv hypotheses : Array[String]
+  priv hypothesis_indices : Array[Int32]
   priv disjoint : Array[(String, String)]
   priv active_disjoint : Array[(String, String)]
+  priv active_disjoint_map : Map[(String, String), Bool]
   priv active_variables : Array[String]
+  priv active_variables_map : Map[String, Bool]
   priv active_hypotheses : Array[String]
+  priv active_hypotheses_map : Map[String, Bool]
   priv mut status : String
   priv source : String
   priv start : Int32
@@ -39,6 +43,8 @@ pub struct MMDatabase {
   priv statements : Array[MMDecl]
   priv theorem_indices : Array[Int32]
   priv labels : Map[String, Int32]
+  priv constants : Map[String, Int32]
+  priv ever_variables : Map[String, Bool]
   priv entry : String
   priv sources : Array[(String, String)]
 }
@@ -115,6 +121,18 @@ pub extend MMToken with @debug.Debug::{to_repr}
 
 ///|
 pub extend MMToken with Eq::{equal, not_equal}
+
+///|
+const WIRE_MAX_EXPRESSION_TOKENS : Int32 = 64
+
+///|
+const WIRE_MAX_TOKEN_BYTES : Int32 = 256
+
+///|
+const WIRE_MAX_EXACT_BYTES : Int32 = 48 * 1024
+
+///|
+const WIRE_MAX_SESSION_HANDLES : Int32 = 64
 
 ///|
 fn valid_limits(limits : Limits) -> Bool {

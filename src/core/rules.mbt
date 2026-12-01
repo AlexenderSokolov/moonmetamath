@@ -26,8 +26,8 @@ fn describe_rule(db : MMDatabase, decl : MMDecl) -> MMRule {
   let assertion = decl.kind == "$a" || decl.kind == "$p"
   let hypotheses : Array[MMRuleHypothesis] = []
   if assertion {
-    for label in decl.hypotheses {
-      let hyp = db.statements[db.labels[label]]
+    for idx in decl.hypothesis_indices {
+      let hyp = db.statements[idx]
       hypotheses.push({
         label: hyp.label,
         kind: hyp.kind,
@@ -79,6 +79,10 @@ pub fn search_rules(
     if decl.label.is_empty() {
       continue
     }
+    if !typecode.is_empty() &&
+      (decl.expression.is_empty() || decl.expression[0] != typecode) {
+      continue
+    }
     match checked_label(session, decl.label) {
       Err(_) => continue
       Ok(_) => ()
@@ -86,10 +90,6 @@ pub fn search_rules(
     if !query.is_empty() &&
       !decl.label.contains(query) &&
       !decl.expression.join(" ").contains(query) {
-      continue
-    }
-    if !typecode.is_empty() &&
-      (decl.expression.is_empty() || decl.expression[0] != typecode) {
       continue
     }
     if total >= offset && rules.length() < limit {
@@ -114,7 +114,8 @@ fn resolve_exact_rules(
   labels : Array[String],
 ) -> Result[MMExactRulesResolution, MMError] {
   if labels.any(label => label.is_empty()) ||
-    labels.fold(init=0, (bytes, label) => bytes + label.length()) > 48 * 1024 {
+    labels.fold(init=0, (bytes, label) => bytes + label.length()) >
+    WIRE_MAX_EXACT_BYTES {
     return Err(
       wire_error("InputError", "Expected bounded nonempty rule labels"),
     )

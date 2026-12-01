@@ -87,6 +87,92 @@ fn new_scanner(
 }
 
 ///|
+fn span_has_dollar(text : String, start : Int32, end : Int32) -> Bool {
+  for k = start; k < end; k = k + 1 {
+    if text.code_unit_at(k).to_int() == 36 {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn is_valid_mm_keyword(text : String, start : Int32, end : Int32) -> Bool {
+  if end - start != 2 || text.code_unit_at(start).to_int() != 36 {
+    return false
+  }
+  // Valid two-byte keywords: $c $v $f $e $d $a $p $. $= ${ $} $[ $]
+  match text.code_unit_at(start + 1).to_int() {
+    99 | 118 | 102 | 101 | 100 | 97 | 112 | 46 | 61 | 123 | 125 | 91 | 93 =>
+      true
+    _ => false
+  }
+}
+
+///|
+fn check_comment_word(
+  source : String,
+  text : String,
+  start : Int32,
+  end : Int32,
+  line : Int32,
+  column : Int32,
+) -> Result[Bool, MMError] {
+  if !span_has_dollar(text, start, end) {
+    return Ok(false)
+  }
+  if end - start == 2 && text.code_unit_at(start).to_int() == 36 {
+    let second = text.code_unit_at(start + 1).to_int()
+    if second == 41 {
+      return Ok(true)
+    }
+    if second == 40 {
+      return Err({
+        code: "nested_comment",
+        message: "Comments cannot nest",
+        source,
+        start,
+        end,
+        line,
+        column,
+      })
+    }
+  }
+  let mut saw_close = false
+  for k = start; k + 1 < end; k = k + 1 {
+    if text.code_unit_at(k).to_int() == 36 {
+      let next = text.code_unit_at(k + 1).to_int()
+      if next == 40 {
+        return Err({
+          code: "nested_comment",
+          message: "Comment contents cannot contain $(",
+          source,
+          start,
+          end,
+          line,
+          column,
+        })
+      }
+      if next == 41 {
+        saw_close = true
+      }
+    }
+  }
+  if saw_close {
+    return Err({
+      code: "invalid_comment",
+      message: "Comment contents cannot contain embedded $)",
+      source,
+      start,
+      end,
+      line,
+      column,
+    })
+  }
+  Ok(false)
+}
+
+///|
 fn scan_next(scanner : MMScanner) -> Result[MMToken?, MMError] {
   let source = scanner.source
   let text = scanner.text
@@ -120,75 +206,70 @@ fn scan_next(scanner : MMScanner) -> Result[MMToken?, MMError] {
       column = column + 1
     }
     previous_cr = false
-    let word = text[start:i].to_owned()
+    if scanner.comment is Some(_) {
+      match check_comment_word(source, text, start, i, line, start_column) {
+        Err(error) => return Err(error)
+        Ok(true) => scanner.comment = None
+        Ok(false) => ()
+      }
+      continue
+    }
+    if span_has_dollar(text, start, i) {
+      if i - start == 2 && text.code_unit_at(start).to_int() == 36 {
+        let second = text.code_unit_at(start + 1).to_int()
+        if second == 40 {
+          scanner.comment = Some({
+            text: "$(",
+            source,
+            start,
+            end: i,
+            line,
+            column: start_column,
+          })
+          continue
+        }
+        if second == 41 {
+          return Err({
+            code: "unexpected_comment_end",
+            message: "No comment is open",
+            source,
+            start,
+            end: i,
+            line,
+            column: start_column,
+          })
+        }
+      }
+      if !is_valid_mm_keyword(text, start, i) {
+        return Err({
+          code: "invalid_keyword",
+          message: "Unknown or unseparated dollar keyword",
+          source,
+          start,
+          end: i,
+          line,
+          column: start_column,
+        })
+      }
+    }
+    if scanner.token_count >= scanner.limits.max_tokens {
+      return Err({
+        code: "resource_limit",
+        message: "Source exceeds max_tokens",
+        source,
+        start,
+        end: i,
+        line,
+        column: start_column,
+      })
+    }
     let token : MMToken = {
-      text: word,
+      text: text[start:i].to_owned(),
       source,
       start,
       end: i,
       line,
       column: start_column,
-    }
-    if word == "$(" {
-      if scanner.comment is Some(_) {
-        return Err(token_error(token, "nested_comment", "Comments cannot nest"))
-      }
-      scanner.comment = Some(token)
-      continue
-    }
-    if word == "$)" {
-      if scanner.comment is None {
-        return Err(
-          token_error(token, "unexpected_comment_end", "No comment is open"),
-        )
-      }
-      scanner.comment = None
-      continue
-    }
-    if scanner.comment is Some(_) {
-      if word.contains("$(") {
-        return Err(
-          token_error(
-            token, "nested_comment", "Comment contents cannot contain $(",
-          ),
-        )
-      }
-      if word.contains("$)") {
-        return Err(
-          token_error(
-            token, "invalid_comment", "Comment contents cannot contain embedded $)",
-          ),
-        )
-      }
-      continue
-    }
-    if word.contains("$") {
-      match word {
-        "$c"
-        | "$v"
-        | "$f"
-        | "$e"
-        | "$d"
-        | "$a"
-        | "$p"
-        | "$."
-        | "$="
-        | "${"
-        | "$}"
-        | "$["
-        | "$]" => ()
-        _ =>
-          return Err(
-            token_error(
-              token, "invalid_keyword", "Unknown or unseparated dollar keyword",
-            ),
-          )
-      }
-    }
-    if scanner.token_count >= scanner.limits.max_tokens {
-      return Err(
-        token_error(token, "resource_limit", "Source exceeds max_tokens"),
-      )
     }
     scanner.offset = i
     scanner.line = line
@@ -206,6 +287,113 @@ fn scan_next(scanner : MMScanner) -> Result[MMToken?, MMError] {
         ),
       )
     None => Ok(None)
+  }
+}
+
+///|
+fn count_and_validate_scanner(scanner : MMScanner) -> Result[Int32, MMError] {
+  let source = scanner.source
+  let text = scanner.text
+  let end_offset = scanner.end_offset
+  let max_tokens = scanner.limits.max_tokens
+  let mut i = 0
+  let mut line = 1
+  let mut column = 1
+  let mut previous_cr = false
+  let mut comment : MMToken? = None
+  let mut token_count = 0
+  while i < end_offset {
+    let c = text[i].unsafe_to_char()
+    if is_mm_space(c) {
+      if c == '\r' {
+        line = line + 1
+        column = 1
+      } else if c == '\n' {
+        if !previous_cr {
+          line = line + 1
+        }
+        column = 1
+      } else {
+        column = column + 1
+      }
+      previous_cr = c == '\r'
+      i = i + 1
+      continue
+    }
+    let start = i
+    let start_column = column
+    while i < end_offset && !is_mm_space(text[i].unsafe_to_char()) {
+      i = i + 1
+      column = column + 1
+    }
+    previous_cr = false
+    if comment is Some(_) {
+      match check_comment_word(source, text, start, i, line, start_column) {
+        Err(error) => return Err(error)
+        Ok(true) => comment = None
+        Ok(false) => ()
+      }
+      continue
+    }
+    if span_has_dollar(text, start, i) {
+      if i - start == 2 && text.code_unit_at(start).to_int() == 36 {
+        let second = text.code_unit_at(start + 1).to_int()
+        if second == 40 {
+          comment = Some({
+            text: "$(",
+            source,
+            start,
+            end: i,
+            line,
+            column: start_column,
+          })
+          continue
+        }
+        if second == 41 {
+          return Err({
+            code: "unexpected_comment_end",
+            message: "No comment is open",
+            source,
+            start,
+            end: i,
+            line,
+            column: start_column,
+          })
+        }
+      }
+      if !is_valid_mm_keyword(text, start, i) {
+        return Err({
+          code: "invalid_keyword",
+          message: "Unknown or unseparated dollar keyword",
+          source,
+          start,
+          end: i,
+          line,
+          column: start_column,
+        })
+      }
+    }
+    if token_count >= max_tokens {
+      return Err({
+        code: "resource_limit",
+        message: "Source exceeds max_tokens",
+        source,
+        start,
+        end: i,
+        line,
+        column: start_column,
+      })
+    }
+    token_count = token_count + 1
+  }
+  match comment {
+    Some(opening) =>
+      Err(
+        token_error(
+          opening, "unclosed_comment", "Comment is not terminated in this source",
+        ),
+      )
+    None => Ok(token_count)
   }
 }
 
@@ -232,30 +420,37 @@ pub fn scan_source(
 
 ///|
 // Lexical errors and this source's full token count precede declaration parsing
-// and includes. Rewind only private cursor state, without retaining token objects.
+// and includes. When `validated` is true, ASCII and max_file_bytes validation
+// already passed during bundle intake, avoiding a duplicate full-file byte scan.
 fn prepare_scanner(
   source : String,
   text : String,
   limits : Limits,
+  validated~ : Bool = false,
 ) -> Result[(MMScanner, Int32), MMError] {
-  let scanner = match new_scanner(source, text, limits) {
-    Ok(scanner) => scanner
-    Err(error) => return Err(error)
-  }
-  while true {
-    match scan_next(scanner) {
-      Ok(Some(_)) => ()
-      Ok(None) => break
+  let scanner : MMScanner = if validated {
+    {
+      source,
+      text,
+      limits,
+      end_offset: text.length(),
+      offset: 0,
+      line: 1,
+      column: 1,
+      previous_cr: false,
+      comment: None,
+      token_count: 0,
+    }
+  } else {
+    match new_scanner(source, text, limits) {
+      Ok(scanner) => scanner
       Err(error) => return Err(error)
     }
   }
-  let count = scanner.token_count
-  scanner.offset = 0
-  scanner.line = 1
-  scanner.column = 1
-  scanner.previous_cr = false
-  scanner.comment = None
-  scanner.token_count = 0
+  let count = match count_and_validate_scanner(scanner) {
+    Ok(count) => count
+    Err(error) => return Err(error)
+  }
   Ok((scanner, count))
 }
 

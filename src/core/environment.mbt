@@ -1,17 +1,22 @@
 ///|
 priv struct MMEnv {
-  constants : Map[String, Bool]
+  constants : Map[String, Int32]
   ever_variables : Map[String, Bool]
   variable_types : Map[String, String]
   variables : Array[String]
+  active_variables_set : Map[String, Bool]
   hypotheses : Array[Int32]
+  active_f_map : Map[String, Int32]
   disjoint : Array[(String, String)]
   disjoint_set : Map[(String, String), Bool]
   // Snapshots are private, immutable after publication, and independent of the
   // mutable environment arrays. Only the changed component is invalidated.
   mut variables_snapshot : Array[String]?
+  mut variables_map_snapshot : Map[String, Bool]?
   mut hypotheses_snapshot : Array[String]?
+  mut hypotheses_map_snapshot : Map[String, Bool]?
   mut disjoint_snapshot : Array[(String, String)]?
+  mut disjoint_map_snapshot : Map[(String, String), Bool]?
   statements : Array[MMDecl]
   labels : Map[String, Int32]
 }
@@ -23,12 +28,17 @@ fn new_env() -> MMEnv {
     ever_variables: Map([]),
     variable_types: Map([]),
     variables: [],
+    active_variables_set: Map([]),
     hypotheses: [],
+    active_f_map: Map([]),
     disjoint: [],
     disjoint_set: Map([]),
     variables_snapshot: None,
+    variables_map_snapshot: None,
     hypotheses_snapshot: None,
+    hypotheses_map_snapshot: None,
     disjoint_snapshot: None,
+    disjoint_map_snapshot: None,
     statements: [],
     labels: Map([]),
   }
@@ -47,6 +57,21 @@ fn snapshot_variables(env : MMEnv) -> Array[String] {
 }
 
 ///|
+fn snapshot_variables_map(env : MMEnv) -> Map[String, Bool] {
+  match env.variables_map_snapshot {
+    Some(snapshot) => snapshot
+    None => {
+      let snapshot : Map[String, Bool] = Map([])
+      for variable in env.variables {
+        snapshot.set(variable, true)
+      }
+      env.variables_map_snapshot = Some(snapshot)
+      snapshot
+    }
+  }
+}
+
+///|
 fn snapshot_hypotheses(env : MMEnv) -> Array[String] {
   match env.hypotheses_snapshot {
     Some(snapshot) => snapshot
@@ -59,12 +84,42 @@ fn snapshot_hypotheses(env : MMEnv) -> Array[String] {
 }
 
 ///|
+fn snapshot_hypotheses_map(env : MMEnv) -> Map[String, Bool] {
+  match env.hypotheses_map_snapshot {
+    Some(snapshot) => snapshot
+    None => {
+      let snapshot : Map[String, Bool] = Map([])
+      for idx in env.hypotheses {
+        snapshot.set(env.statements[idx].label, true)
+      }
+      env.hypotheses_map_snapshot = Some(snapshot)
+      snapshot
+    }
+  }
+}
+
+///|
 fn snapshot_disjoint(env : MMEnv) -> Array[(String, String)] {
   match env.disjoint_snapshot {
     Some(snapshot) => snapshot
     None => {
       let snapshot = env.disjoint.copy()
       env.disjoint_snapshot = Some(snapshot)
+      snapshot
+    }
+  }
+}
+
+///|
+fn snapshot_disjoint_map(env : MMEnv) -> Map[(String, String), Bool] {
+  match env.disjoint_map_snapshot {
+    Some(snapshot) => snapshot
+    None => {
+      let snapshot : Map[(String, String), Bool] = Map([])
+      for pair in env.disjoint {
+        snapshot.set(pair, true)
+      }
+      env.disjoint_map_snapshot = Some(snapshot)
       snapshot
     }
   }
@@ -99,13 +154,7 @@ fn pair_canonical(a : String, b : String) -> (String, String) {
 
 ///|
 fn active_f(env : MMEnv, variable : String) -> Int32? {
-  for idx in env.hypotheses {
-    let h = env.statements[idx]
-    if h.kind == "$f" && h.expression[1] == variable {
-      return Some(idx)
-    }
-  }
-  None
+  env.active_f_map.get(variable)
 }
 
 ///|
@@ -129,24 +178,28 @@ fn check_expression(
     )
   }
   for symbol in expression {
-    if env.variables.contains(symbol) && active_f(env, symbol) is None {
-      return Err(
-        token_error(
-          token,
-          "missing_floating",
-          "Variable lacks an active floating hypothesis: " + symbol,
-        ),
-      )
+    if env.constants.contains(symbol) {
+      continue
     }
-    if !env.constants.contains(symbol) && !env.variables.contains(symbol) {
-      return Err(
-        token_error(
-          token,
-          "undeclared_symbol",
-          "Expression uses undeclared or inactive symbol: " + symbol,
-        ),
-      )
+    if env.active_variables_set.contains(symbol) {
+      if !env.active_f_map.contains(symbol) {
+        return Err(
+          token_error(
+            token,
+            "missing_floating",
+            "Variable lacks an active floating hypothesis: " + symbol,
+          ),
+        )
+      }
+      continue
     }
+    return Err(
+      token_error(
+        token,
+        "undeclared_symbol",
+        "Expression uses undeclared or inactive symbol: " + symbol,
+      ),
+    )
   }
   Ok(())
 }
@@ -187,11 +240,15 @@ fn add_decl(
     }
   }
   let mandatory : Array[String] = []
+  let mandatory_indices : Array[Int32] = []
   let mandatory_d : Array[(String, String)] = []
   if kind == "$a" || kind == "$p" {
     let variables : Array[String] = []
+    let variable_set : Map[String, Bool] = Map([])
     for symbol in expression {
-      if env.variables.contains(symbol) && !variables.contains(symbol) {
+      if env.active_variables_set.contains(symbol) &&
+        !variable_set.contains(symbol) {
+        variable_set.set(symbol, true)
         variables.push(symbol)
       }
     }
@@ -199,14 +256,16 @@ fn add_decl(
       let h = env.statements[idx]
       if h.kind == "$e" {
         for symbol in h.expression {
-          if env.variables.contains(symbol) && !variables.contains(symbol) {
+          if env.active_variables_set.contains(symbol) &&
+            !variable_set.contains(symbol) {
+            variable_set.set(symbol, true)
             variables.push(symbol)
           }
         }
       }
     }
     for variable in variables {
-      if active_f(env, variable) is None {
+      if !env.active_f_map.contains(variable) {
         return Err(
           token_error(
             first,
@@ -219,12 +278,13 @@ fn add_decl(
     for idx in env.hypotheses {
       let h = env.statements[idx]
       if h.kind == "$e" ||
-        (h.kind == "$f" && variables.contains(h.expression[1])) {
+        (h.kind == "$f" && variable_set.contains(h.expression[1])) {
         mandatory.push(h.label)
+        mandatory_indices.push(idx)
       }
     }
     for pair in env.disjoint {
-      if variables.contains(pair.0) && variables.contains(pair.1) {
+      if variable_set.contains(pair.0) && variable_set.contains(pair.1) {
         mandatory_d.push(pair)
       }
     }
@@ -237,10 +297,14 @@ fn add_decl(
     proof,
     order: index,
     hypotheses: mandatory,
+    hypothesis_indices: mandatory_indices,
     disjoint: mandatory_d,
     active_disjoint: snapshot_disjoint(env),
+    active_disjoint_map: snapshot_disjoint_map(env),
     active_variables: snapshot_variables(env),
+    active_variables_map: snapshot_variables_map(env),
     active_hypotheses: snapshot_hypotheses(env),
+    active_hypotheses_map: snapshot_hypotheses_map(env),
     status: if kind == "$p" {
       "not_checked"
     } else if kind == "$a" {
@@ -261,6 +325,10 @@ fn add_decl(
   if kind == "$f" || kind == "$e" {
     env.hypotheses.push(index)
     env.hypotheses_snapshot = None
+    env.hypotheses_map_snapshot = None
+    if kind == "$f" {
+      env.active_f_map.set(expression[1], index)
+    }
   }
   Ok(())
 }

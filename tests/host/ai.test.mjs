@@ -160,3 +160,34 @@ test('production Codex parser preserves missing or partial usage as incomplete a
   const valid=transport.parseCodexEvents([message,{type:'turn.completed',usage:{input_tokens:5,output_tokens:0}}]);
   assert.equal(valid.usage_complete,true);
 });
+
+test('codexPolicy cleans up its temporary policy directory and filters reasoning before 2 MiB receipt bounding', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'moonmm-transport-clean-'));
+  const fake = join(directory, 'fake-reasoning-cli.mjs');
+  const markerFile = join(directory, 'cwd.txt');
+  await writeFile(fake, `
+    import { writeFileSync } from 'node:fs';
+    writeFileSync(${JSON.stringify(markerFile)}, process.cwd());
+    process.stdin.resume();
+    process.stdin.on('end', () => {
+      // Emit ~1.9 MiB of reasoning lines plus final agent_message & turn.completed.
+      const pad = 'r'.repeat(400_000);
+      for (let i = 0; i < 4; i++) {
+        console.log(JSON.stringify({ type: 'item.completed', item: { type: 'reasoning', text: pad } }));
+      }
+      // One more reasoning line pushing raw stdout just under 2 MiB, plus UTF-8 agent_message after it.
+      console.log(JSON.stringify({ type: 'item.completed', item: { type: 'reasoning', text: 'r'.repeat(390_000) } }));
+      console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify({ actions: [] }) } }));
+      console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 11, output_tokens: 4 } }));
+    });
+  `);
+  const policy = transport.codexPolicy({ cli: fake, captureReceipt: true });
+  const receipt = await policy(ai.observe({ goal: ['|-', 'a'], active_hypotheses: [], stack: [] }, {}));
+  const usedDir = (await readFile(markerFile, 'utf8')).trim();
+  const { stat } = await import('node:fs/promises');
+  await assert.rejects(stat(usedDir), { code: 'ENOENT' });
+  const decoded = transport.decodeCodexReceipt(receipt);
+  assert.deepEqual(decoded.response, { actions: [] });
+  assert.equal(decoded.usage_complete, true);
+  assert.equal(receipt.stdout.includes('"reasoning"'), false);
+});

@@ -201,3 +201,8 @@ test('CLI stdio routes multiple JSON lines without the one-shot command worker',
  assert.equal(r.status,0,r.stderr);const responses=r.stdout.trim().split('\n').map(JSON.parse);
  assert.deepEqual(responses.map(x=>x.request_id),['1','2']);assert.ok(responses.every(x=>x.status==='ok'));
 });
+test('CLI pre-scanner does not confuse option values with --help or --timeout-ms flags', () => {
+ const r=cli(['theorems',good,'--query','--help']);
+ assert.equal(r.status,2);
+ assert.equal(r.json.diagnostics[0].code,'INPUT_ERROR');
+});

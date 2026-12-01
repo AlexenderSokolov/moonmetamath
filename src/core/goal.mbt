@@ -45,21 +45,17 @@ fn create_goal_with_report(
     Ok(_) => ()
     Err(e) => return Err(e)
   }
-  let constants : Array[String] = []
-  for decl in db.statements {
-    if decl.order < target.order && decl.kind == "$c" {
-      for symbol in decl.expression {
-        constants.push(symbol)
-      }
-    }
-  }
   if goal.is_empty() {
     return Err(
       proof_error(target, "InvalidGoal", "Goal expression must not be empty"),
     )
   }
   for token in goal {
-    if !constants.contains(token) && !target.active_variables.contains(token) {
+    let is_const = match db.constants.get(token) {
+      Some(order) => order < target.order
+      None => false
+    }
+    if !is_const && !target.active_variables_map.contains(token) {
       return Err(
         proof_error(
           target,

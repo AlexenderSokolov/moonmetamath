@@ -96,12 +96,23 @@ export function createWorkerManager({
 
   async function release(client, session, database = null, repair = null) {
     if (!client?.alive) return;
-    if (repair) await requestClient(client, 'repair_close', { repair_id: repair });
-    if (session) await requestClient(client, 'close_session', { session_id: session });
-    if (database && client.alive) await requestClient(client, 'unload_database', { database_id: database });
+    if (repair && client.alive) {
+      await requestClient(client, 'repair_close', { repair_id: repair }).catch(() => {});
+    }
+    if (session && client.alive) {
+      await requestClient(client, 'close_session', { session_id: session }).catch(() => {});
+    }
+    if (database && client.alive) {
+      await requestClient(client, 'unload_database', { database_id: database }).catch(() => {});
+    }
   }
 
   async function runAtomicSwap(expectedEpoch, work, commit, { cancelMessage = '任务已取消。' } = {}) {
+    if (expectedEpoch !== epoch) throw new Error(cancelMessage);
+    if (candidate) {
+      terminateClient(candidate, new Error(cancelMessage));
+      candidate = null;
+    }
     const next = createClient();
     candidate = next;
     try {

@@ -15,7 +15,8 @@ priv struct RepairObligation {
 
 ///|
 fn is_unclipped_tokens(values : Array[String]) -> Bool {
-  values.length() <= 64 && !values.any(token => token.length() > 256)
+  values.length() <= WIRE_MAX_EXPRESSION_TOKENS &&
+  !values.any(token => token.length() > WIRE_MAX_TOKEN_BYTES)
 }
 
 ///|
@@ -23,7 +24,7 @@ fn repair_obligation(failure : MMRepairFailure?) -> RepairObligation? {
   guard failure is Some(StepFailure(code, rule, _, _, witness)) else {
     return None
   }
-  if rule.length() > 256 {
+  if rule.length() > WIRE_MAX_TOKEN_BYTES {
     return None
   }
   let condition = match (code, witness) {
@@ -34,7 +35,7 @@ fn repair_obligation(failure : MMRepairFailure?) -> RepairObligation? {
       | "TypecodeMismatch",
       Some(MismatchWitness(hypothesis, _, expected, actual)),
     ) => {
-      guard hypothesis.length() <= 256 else { return None }
+      guard hypothesis.length() <= WIRE_MAX_TOKEN_BYTES else { return None }
       guard is_unclipped_tokens(actual) && is_unclipped_tokens(expected) else {
         return None
       }
@@ -46,10 +47,10 @@ fn repair_obligation(failure : MMRepairFailure?) -> RepairObligation? {
       }
     }
     ("DisjointViolation", Some(DisjointWitness(left, right, x, y, _))) => {
-      guard left.length() <= 256 &&
-        right.length() <= 256 &&
-        x.length() <= 256 &&
-        y.length() <= 256 else {
+      guard left.length() <= WIRE_MAX_TOKEN_BYTES &&
+        right.length() <= WIRE_MAX_TOKEN_BYTES &&
+        x.length() <= WIRE_MAX_TOKEN_BYTES &&
+        y.length() <= WIRE_MAX_TOKEN_BYTES else {
         return None
       }
       DisjointPair(left, right, x, y)

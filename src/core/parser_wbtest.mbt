@@ -209,3 +209,14 @@ test "disjoint duplicate work is counted across includes and nested scopes" {
   )
   assert_eq(db.statements[db.labels["ax"]].disjoint.length(), 1)
 }
+
+///|
+test "disjoint validates all variables and distinctness before charging expansion budget" {
+  let limits = { ..default_limits(), max_operations: 1, }
+  for text in ["$v a b $. $d a b undeclared $.", "$v a b $. $d a b b $."] {
+    match parse_sources_with_limits("bad.mm", [("bad.mm", text)], limits) {
+      Err(e) => assert_eq(e.code, "invalid_disjoint")
+      Ok(_) => fail("malformed $d accepted")
+    }
+  }
+}

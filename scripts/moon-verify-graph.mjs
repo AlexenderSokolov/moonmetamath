@@ -191,6 +191,8 @@ export async function scanGraph(snapshot, manifest, runtime, target, focus) {
   if (queue.length > limit) issues.push({ kind: 'reference_limit', limit, total: queue.length });
   const edgeKey = edge => `${edge.caller}\u0000${edge.callee}\u0000${edge.line}\u0000${edge.column}`;
   const calls = [...new Map(edges.map(edge => [edgeKey(edge), edge])).values()].sort((a, b) => sort(edgeKey(a), edgeKey(b)));
+  const issueKey = item => `${item.kind ?? ''}\u0000${item.symbol ?? ''}\u0000${item.file ?? ''}\u0000${String(item.line ?? '').padStart(8, '0')}\u0000${String(item.column ?? '').padStart(8, '0')}`;
+  issues.sort((a, b) => sort(issueKey(a), issueKey(b)));
   const outside_sha256 = Object.fromEntries([...sources].map(([file, lines]) => [file, hashBytes(lines.filter((_, index) =>
     !(boundary.get(file) ?? []).some(([first, last]) => first <= index + 1 && last >= index + 1)).join('\n'))]));
   return {

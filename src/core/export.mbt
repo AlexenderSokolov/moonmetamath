@@ -23,15 +23,12 @@ fn validate_fresh_theorem_label(
   if db.labels.contains(new_label) {
     return Err(proof_error(target, duplicate_code, "New label already exists"))
   }
-  for decl in db.statements {
-    if (decl.kind == "$c" || decl.kind == "$v") &&
-      decl.expression.contains(new_label) {
-      return Err(
-        proof_error(
-          target, duplicate_code, "New label conflicts with a mathematical symbol",
-        ),
-      )
-    }
+  if db.constants.contains(new_label) || db.ever_variables.contains(new_label) {
+    return Err(
+      proof_error(
+        target, duplicate_code, "New label conflicts with a mathematical symbol",
+      ),
+    )
   }
   Ok(())
 }

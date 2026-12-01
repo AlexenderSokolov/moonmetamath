@@ -245,12 +245,34 @@ async function runFileCCheck(file, opts) {
   process.exitCode = outcome ? exitFor(result) : 3;
 }
 
+const VALUE_OPTIONS = new Set([
+  '--format', '--timeout-ms', '--root', '--max-operations', '--theorem',
+  '--query', '--offset', '--limit', '--typecode', '--actions', '--export', '--new-label',
+]);
+
+function scanCliFlags(argv) {
+  let helpRequested = argv.length === 0;
+  let versionRequested = false;
+  let timeoutValue;
+  const start = argv[0] && !argv[0].startsWith('--') ? (argv[1] && !argv[1].startsWith('--') ? 2 : 1) : 0;
+  for (let i = start; i < argv.length; i++) {
+    const token = argv[i];
+    if (token === '--help') { helpRequested = true; continue; }
+    if (token === '--version') { versionRequested = true; continue; }
+    if (VALUE_OPTIONS.has(token)) {
+      if (token === '--timeout-ms' && timeoutValue === undefined) timeoutValue = argv[i + 1];
+      i++;
+    }
+  }
+  return { helpRequested, versionRequested, timeoutValue };
+}
+
+const cliFlags = scanCliFlags(args);
 const sessionContext = args[0] === 'session' ? newSessionContext() : null;
 if (isMainThread && args[0] === 'stdio') {
   await runStdio(args.slice(1));
-} else if (isMainThread && args.length && args[0] !== 'check-c' && !args.includes('--help') && !args.includes('--version')) {
-  const timeoutAt = args.indexOf('--timeout-ms');
-  const timeout = timeoutAt < 0 ? 120000 : Number(args[timeoutAt + 1]);
+} else if (isMainThread && args.length && args[0] !== 'check-c' && !cliFlags.helpRequested && !cliFlags.versionRequested) {
+  const timeout = cliFlags.timeoutValue === undefined ? 120000 : Number(cliFlags.timeoutValue);
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300000) {
     console.log(JSON.stringify({
       schema_version: 1, operation: args[0], status: 'error', outcome: null, data: null,
@@ -262,9 +284,11 @@ if (isMainThread && args[0] === 'stdio') {
       workerData: { args }, resourceLimits: { maxOldGenerationSizeMb: 512 },
     });
     let stopped = false;
+    let timer;
     function stop(outcome, message) {
       if (stopped) return;
       stopped = true;
+      clearTimeout(timer);
       worker.terminate();
       console.log(JSON.stringify({
         schema_version: 1, operation: args[0], status: 'ok', outcome,
@@ -272,7 +296,7 @@ if (isMainThread && args[0] === 'stdio') {
       }));
       process.exitCode = 5;
     }
-    const timer = setTimeout(() => stop('resource_limit', 'CLI worker exceeded its deadline.'), timeout);
+    timer = setTimeout(() => stop('resource_limit', 'CLI worker exceeded its deadline.'), timeout);
     process.once('SIGINT', () => stop('cancelled', 'CLI worker was cancelled.'));
     worker.on('error', error => {
       if (error.code === 'ERR_WORKER_OUT_OF_MEMORY') {
@@ -295,9 +319,9 @@ if (isMainThread && args[0] === 'stdio') {
   }
 } else {
   try {
-    if (args.includes('--help') || args.length === 0) {
+    if (cliFlags.helpRequested) {
       help();
-    } else if (args.includes('--version')) {
+    } else if (cliFlags.versionRequested) {
       console.log(`MoonMetamath ${version}`);
     } else if (args[0] === 'check-c') {
       const [, file, ...rest] = args;

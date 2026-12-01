@@ -20,6 +20,7 @@ export function distinctSecondaryAttempt(attempt, paths) {
 
 function traceAlternativeLineage(row) {
   const alternatives = new Set();
+  const heldDistinct = new Set();
   const continued = [];
   let alternative_completed = false;
   let alternative_c_valid = false;
@@ -32,8 +33,9 @@ function traceAlternativeLineage(row) {
       second.current_base_id !== primary.checkpoint_base_id);
     const attempts = round.result?.attempts ?? [];
     const next = new Set(alternatives);
-    const carryable = new Set(alternatives);
-    if (secondIsDistinct) carryable.add(secondId);
+    const nextHeld = new Set();
+    const carryableHeld = new Set(heldDistinct);
+    if (secondIsDistinct) carryableHeld.add(secondId);
     for (const [index, attempt] of attempts.entries()) {
       if (!attempt.attempted) continue;
       const directlyUsedSecond = secondId === attempt.path_id;
@@ -41,26 +43,34 @@ function traceAlternativeLineage(row) {
       // A trial child's checkpoint is the very base used to create it, so
       // reaching either state still includes the credited alternative base.
       const isDescendant = alternatives.has(attempt.path_id);
-      if (!directlyUsedSecond && !isDescendant) continue;
+      // An unexpanded held secondary path only owns its current base; its checkpoint
+      // remains the pre-branch shared ancestor.
+      const isHeldCurrent = heldDistinct.has(attempt.path_id) && attempt.base === 'current';
+      if (!directlyUsedSecond && !isDescendant && !isHeldCurrent) continue;
       const selected = round.result.selected_candidate === index;
       const completed = selected && round.result.state === 'candidate';
       const c_valid = completed && row.c_status === 'valid';
       continued.push({ round: round.round, candidate: index, path_id: attempt.path_id, base: attempt.base,
         reached_from_second: directlyUsedSecond, distinct_base: distinctBase, selected, c_valid });
-      if (distinctBase || isDescendant) {
+      if (distinctBase || isDescendant || isHeldCurrent) {
         if (attempt.result_path_id) next.add(attempt.result_path_id);
-        if (distinctBase) carryable.add(attempt.path_id);
+        if (distinctBase) carryableHeld.add(attempt.path_id);
         alternative_completed ||= completed;
         alternative_c_valid ||= c_valid;
       }
     }
     for (const path of round.result?.paths ?? []) {
-      if (path.retained_from_path_id && (next.has(path.retained_from_path_id) || carryable.has(path.retained_from_path_id))) {
+      if (!path.retained_from_path_id) continue;
+      if (next.has(path.retained_from_path_id)) {
         next.add(path.path_id);
+      } else if (carryableHeld.has(path.retained_from_path_id)) {
+        nextHeld.add(path.path_id);
       }
     }
     alternatives.clear();
     for (const id of next) alternatives.add(id);
+    heldDistinct.clear();
+    for (const id of nextHeld) heldDistinct.add(id);
   }
   return { continued, alternative_completed, alternative_c_valid };
 }
