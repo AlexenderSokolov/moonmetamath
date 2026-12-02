@@ -57,7 +57,7 @@ fn checked_label(
     )
   }
   if decl.kind == "$f" || decl.kind == "$e" {
-    if !target.active_hypotheses_map.contains(label) {
+    if !session_active_hypotheses_map(session).contains(label) {
       return Err(
         proof_error(
           target,
@@ -395,6 +395,8 @@ fn execute_op(
           } else {
             None
           }
+          let active_vars = session_active_variables_map(session)
+          let active_dv = session_active_disjoint_map(session)
           for pair in decl.disjoint {
             let left_vars = match dv_cache {
               Some(cache) =>
@@ -403,10 +405,7 @@ fn execute_op(
                   None =>
                     match subst.get(pair.0) {
                       Some(expr) => {
-                        let vars = expr_variables_map(
-                          expr,
-                          target.active_variables_map,
-                        )
+                        let vars = expr_variables_map(expr, active_vars)
                         cache.set(pair.0, vars)
                         vars
                       }
@@ -420,8 +419,7 @@ fn execute_op(
                 }
               None =>
                 match subst.get(pair.0) {
-                  Some(expr) =>
-                    expr_variables_map(expr, target.active_variables_map)
+                  Some(expr) => expr_variables_map(expr, active_vars)
                   None =>
                     return Err(
                       proof_error(
@@ -437,10 +435,7 @@ fn execute_op(
                   None =>
                     match subst.get(pair.1) {
                       Some(expr) => {
-                        let vars = expr_variables_map(
-                          expr,
-                          target.active_variables_map,
-                        )
+                        let vars = expr_variables_map(expr, active_vars)
                         cache.set(pair.1, vars)
                         vars
                       }
@@ -454,8 +449,7 @@ fn execute_op(
                 }
               None =>
                 match subst.get(pair.1) {
-                  Some(expr) =>
-                    expr_variables_map(expr, target.active_variables_map)
+                  Some(expr) => expr_variables_map(expr, active_vars)
                   None =>
                     return Err(
                       proof_error(
@@ -466,7 +460,7 @@ fn execute_op(
             }
             for x in left_vars {
               for y in right_vars {
-                if x == y || !has_disjoint_map(target.active_disjoint_map, x, y) {
+                if x == y || !has_disjoint_map(active_dv, x, y) {
                   if witness is Some(record) {
                     record(
                       DisjointWitness(

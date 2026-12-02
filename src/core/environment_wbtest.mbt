@@ -135,24 +135,13 @@ test "unchanged private context snapshots reuse storage independently" {
   assert_true(physical_equal(a.active_variables, b.active_variables))
   assert_true(physical_equal(a.active_hypotheses, b.active_hypotheses))
   assert_true(physical_equal(a.active_disjoint, b.active_disjoint))
-  assert_true(physical_equal(a.active_variables_map, b.active_variables_map))
-  assert_true(physical_equal(a.active_hypotheses_map, b.active_hypotheses_map))
-  assert_true(physical_equal(a.active_disjoint_map, b.active_disjoint_map))
   assert_true(physical_equal(b.active_variables, c.active_variables))
   assert_false(physical_equal(b.active_hypotheses, c.active_hypotheses))
-  assert_false(physical_equal(b.active_hypotheses_map, c.active_hypotheses_map))
   assert_true(physical_equal(b.active_disjoint, c.active_disjoint))
   assert_true(physical_equal(c.active_variables, d.active_variables))
   assert_true(physical_equal(c.active_hypotheses, d.active_hypotheses))
   assert_false(physical_equal(c.active_disjoint, d.active_disjoint))
-  assert_false(physical_equal(c.active_disjoint_map, d.active_disjoint_map))
   assert_true(physical_equal(d.active_disjoint, e.active_disjoint))
-  assert_true(physical_equal(d.active_disjoint_map, e.active_disjoint_map))
-  assert_true(inner.active_variables_map.contains("z"))
-  assert_false(outer.active_variables_map.contains("z"))
-  assert_true(inner.active_hypotheses_map.contains("fz"))
-  assert_false(outer.active_hypotheses_map.contains("fz"))
-  assert_true(outer.active_disjoint_map.contains(("x", "y")))
   assert_eq(a.active_variables, ["x", "y"])
   assert_eq(a.active_hypotheses, ["fx", "fy"])
   assert_eq(a.active_disjoint, [])
@@ -168,11 +157,16 @@ test "snapshot invalidation follows nested pop and variable redeclaration" {
   let db = parse_ok(
     "$c wff |- $. $v x $. fx $f wff x $. before $a |- x $. ${ $v y $. fy $f wff y $. $d x y $. ${ $v z $. fz $f wff z $. $d y z $. deep $a |- z $. $} middle $a |- y $. $} after $a |- x $. ${ $v y $. gy $f wff y $. again $a |- y $. $} end $a |- x $.",
   )
+  let before = db.statements[db.labels["before"]]
   let deep = db.statements[db.labels["deep"]]
   let middle = db.statements[db.labels["middle"]]
   let after = db.statements[db.labels["after"]]
   let again = db.statements[db.labels["again"]]
   let end = db.statements[db.labels["end"]]
+  assert_true(physical_equal(before.active_variables, after.active_variables))
+  assert_true(physical_equal(before.active_hypotheses, after.active_hypotheses))
+  assert_true(physical_equal(before.active_disjoint, after.active_disjoint))
+  assert_true(physical_equal(before.active_hypotheses, end.active_hypotheses))
   assert_eq(deep.active_variables, ["x", "y", "z"])
   assert_eq(deep.active_hypotheses, ["fx", "fy", "fz"])
   assert_eq(deep.active_disjoint, [("x", "y"), ("y", "z")])

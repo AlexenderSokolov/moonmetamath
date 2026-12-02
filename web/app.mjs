@@ -107,7 +107,10 @@ function renderControls() {
     ? (state.replay ? state.position : 0) : (repair?.view || state.view)?.successful_step_count || 0;
   $('step-count').textContent = `${steps} 步已确认`;
   $('proof-grid').hidden = !!repair;
-  renderRepair(state.repair?.data, busy || !construct || (!repair && !open), state.repair);
+  renderRepair(state.repair?.data, busy || !construct || (!repair && !open), state.repair, {
+    onInspectRule: inspectPlannedRule,
+    onAppendRule: appendPlannedRule,
+  });
   for (const node of document.querySelectorAll('.theorem-item')) node.disabled = busy || !state.db;
   for (const node of document.querySelectorAll('.hypothesis')) node.disabled = busy || !open;
   for (const node of document.querySelectorAll('.rule-item')) node.disabled = busy || !active;
@@ -145,7 +148,7 @@ function renderRules({ controls = true } = {}) {
   if (controls) renderControls();
 }
 
-async function searchRules(offset = 0) {
+async function searchRules(offset = 0, selectLabel = null) {
   const epoch = workers.epoch;
   const response = await request('rules', { database_id: state.db, target_label: state.target.label,
     query: $('rule-query').value.trim(), typecode: $('rule-typecode').value.trim(), offset, limit: RULE_PAGE_SIZE });
@@ -153,9 +156,43 @@ async function searchRules(offset = 0) {
   state.rules = response.data.rules;
   state.ruleOffset = response.data.offset;
   state.ruleTotal = response.data.total;
-  state.rule = state.rules.find((rule) => rule.label === state.rule?.label) || state.rules[0] || null;
+  state.rule = (selectLabel && state.rules.find((rule) => rule.label === selectLabel))
+    || state.rules.find((rule) => rule.label === state.rule?.label) || state.rules[0] || null;
   clearPreview();
   renderRules();
+}
+
+function inspectPlannedRule(label) {
+  if (!state.db || !state.target || state.busy) return;
+  const browser = document.querySelector('.rule-browser');
+  if (browser) browser.open = true;
+  $('rule-query').value = label;
+  $('rule-typecode').value = '';
+  task(`查找规划涉及的规则 ${label}…`, async () => {
+    const epoch = workers.epoch;
+    const exact = await request('rules_exact', {
+      database_id: state.db, target_label: state.target.label, labels: [label],
+    });
+    if (epoch !== workers.epoch) return;
+    if (exact.data.rules.length) {
+      state.rules = exact.data.rules;
+      state.ruleOffset = 0;
+      state.ruleTotal = exact.data.rules.length;
+      state.rule = exact.data.rules[0];
+      clearPreview();
+      renderRules();
+      return;
+    }
+    await searchRules(0, label);
+  });
+}
+
+function appendPlannedRule(label) {
+  if (!state.repair || state.repair.data.state !== 'open' || state.busy) return;
+  const input = $('repair-labels-1');
+  const existing = input.value.trim();
+  input.value = existing ? `${existing} ${label}` : label;
+  input.focus();
 }
 
 function matchingTheorems() {

@@ -66,6 +66,9 @@ priv struct GoalSearch {
   mut matches : Int32
   mut root_alternatives : Array[GoalAlternative]
   definitions : Map[String, Array[Array[String]]]
+  context_terms : Map[String, Array[Array[String]]]
+  active_variables_map : Map[String, Bool]
+  active_disjoint_map : Map[(String, String), Bool]
 }
 
 ///|
@@ -220,7 +223,10 @@ fn goal_search(session : MMSession) -> GoalSearch {
   let formula_grammar = active.any(hyp => {
     hyp.kind == "$f" && hyp.expression[0] != target_type
   })
-  {
+  let context_terms = build_context_terms(
+    target, active, grammars, bracket_mode,
+  )
+  let search : GoalSearch = {
     rules: selected,
     active,
     target,
@@ -243,7 +249,389 @@ fn goal_search(session : MMSession) -> GoalSearch {
     matches: 0,
     root_alternatives: [],
     definitions: Map([]),
+    context_terms,
+    active_variables_map: session_active_variables_map(session),
+    active_disjoint_map: session_active_disjoint_map(session),
   }
+  seed_forward_eliminations(search)
+  search
+}
+
+///|
+fn seed_forward_eliminations(search : GoalSearch) -> Unit {
+  let target_type = search.target.expression[0]
+  let frontier : Array[(Array[String], Array[String])] = []
+  let known : Map[String, Bool] = Map([])
+  for leaf in search.active {
+    if frontier.length() >= 24 {
+      break
+    }
+    if leaf.kind == "$e" &&
+      leaf.expression.length() <= 128 &&
+      leaf.expression[0] == target_type {
+      let key = expr_key(leaf.expression)
+      if !known.contains(key) {
+        known[key] = true
+        frontier.push((leaf.expression, [leaf.label]))
+      }
+    }
+  }
+  if frontier.is_empty() {
+    return
+  }
+  let forward_rules : Array[(GoalRule, MMDecl, Array[String])] = []
+  for rule in search.rules {
+    if rule.syntax || rule.decl.expression[0] != target_type {
+      continue
+    }
+    let mut e_hyp : MMDecl? = None
+    let mut e_count : Int32 = 0
+    for hyp in rule.premises {
+      if hyp.kind == "$e" {
+        e_count += 1
+        e_hyp = Some(hyp)
+      }
+    }
+    if e_count != 1 {
+      continue
+    }
+    let hyp = e_hyp.unwrap()
+    if hyp.expression[0] != target_type {
+      continue
+    }
+    if !rule.variables.all(pair => hyp.expression.contains(pair.0)) {
+      continue
+    }
+    let hyp_anchors = hyp.expression.filter(token => {
+      !rule.variables.any(pair => pair.0 == token)
+    })
+    forward_rules.push((rule, hyp, hyp_anchors))
+  }
+  if forward_rules.is_empty() {
+    return
+  }
+  let anchor = search.profile.primary_anchor
+  let saved_limit = search.expansion_limit
+  let seed_expansion_cap = (search.expanded + 192).min(saved_limit)
+  search.expansion_limit = seed_expansion_cap
+  let mut derived : Int32 = 0
+  let mut checks : Int32 = 0
+  let mut current = frontier
+  for _round in 0..<3 {
+    if current.is_empty() ||
+      derived >= 24 ||
+      checks >= 512 ||
+      search.expanded >= seed_expansion_cap ||
+      search.expanded_states.length() >= 64 {
+      break
+    }
+    let next_frontier : Array[(Array[String], Array[String])] = []
+    for item in current {
+      if derived >= 24 ||
+        checks >= 512 ||
+        search.expanded >= seed_expansion_cap ||
+        search.expanded_states.length() >= 64 {
+        break
+      }
+      let (fact, fact_proof) = item
+      let fact_has_anchor = fact.contains(anchor)
+      for entry in forward_rules {
+        if derived >= 24 ||
+          checks >= 512 ||
+          search.expanded >= seed_expansion_cap ||
+          search.expanded_states.length() >= 64 ||
+          search.rule_checks >= GOAL_RULE_CHECK_LIMIT ||
+          search.matches >= GOAL_PATTERN_LIMIT {
+          break
+        }
+        let (rule, hyp, hyp_anchors) = entry
+        if !hyp_anchors.all(token => fact.contains(token)) {
+          continue
+        }
+        checks += 1
+        count_goal_rule(search, rule)
+        let matches = match_goal(search, rule, hyp.expression, fact, [])
+        for binding in matches {
+          if binding.length() != rule.variables.length() ||
+            !goal_disjoint(search, rule, binding) {
+            continue
+          }
+          let subst : Map[String, Array[String]] = Map(binding)
+          guard bounded_substitute(
+              rule.decl.expression,
+              subst,
+              128,
+              search.target,
+            )
+            is Ok(conclusion) else {
+            continue
+          }
+          if conclusion.is_empty() || conclusion[0] != target_type {
+            continue
+          }
+          let shrinks = conclusion.length() < fact.length()
+          let typing_extract = search.formula_grammar &&
+            conclusion.length() <= fact.length() &&
+            !fact_has_anchor &&
+            conclusion.contains(anchor)
+          if !shrinks && !typing_extract {
+            continue
+          }
+          let key = expr_key(conclusion)
+          if known.contains(key) {
+            continue
+          }
+          let labels : Array[String] = []
+          let mut ready = true
+          for prem in rule.premises {
+            if prem.kind == "$e" {
+              if fact_proof.length() > 64 - labels.length() {
+                ready = false
+                break
+              }
+              labels.append(fact_proof)
+            } else {
+              if search.expanded >= seed_expansion_cap ||
+                search.expanded_states.length() >= 64 {
+                ready = false
+                break
+              }
+              let body = goal_binding(binding, prem.expression[1]).unwrap_or([])
+              let required = [prem.expression[0]]
+              required.append(body)
+              let (subproof, _) = goal_syntax_step(search, required, 6)
+              match subproof {
+                Some(proof) if proof.length() <= 64 - labels.length() =>
+                  labels.append(proof)
+                _ => {
+                  ready = false
+                  break
+                }
+              }
+            }
+          }
+          if ready && labels.length() < 64 {
+            labels.push(rule.decl.label)
+            known[key] = true
+            search.solved[key] = labels
+            next_frontier.push((conclusion, labels))
+            derived += 1
+            if derived >= 24 {
+              break
+            }
+          }
+        }
+      }
+    }
+    current = next_frontier
+  }
+  search.expansion_limit = saved_limit
+}
+
+///|
+fn is_context_boundary_start(
+  token : String,
+  active_f_type : Map[String, String],
+  all_zero_ary : Map[String, Bool],
+) -> Bool {
+  token == "(" ||
+  token == "[" ||
+  token == "{" ||
+  active_f_type.contains(token) ||
+  all_zero_ary.contains(token)
+}
+
+///|
+fn is_context_boundary_end(
+  token : String,
+  active_f_type : Map[String, String],
+  all_zero_ary : Map[String, Bool],
+) -> Bool {
+  token == ")" ||
+  token == "]" ||
+  token == "}" ||
+  active_f_type.contains(token) ||
+  all_zero_ary.contains(token)
+}
+
+///|
+fn context_subterm_matches_grammar(
+  grammars : Map[String, Array[GoalRule]],
+  typecode : String,
+  body : Array[String],
+  active_f_type : Map[String, String],
+  all_zero_ary : Map[String, Bool],
+) -> Bool {
+  let rules = grammars.get(typecode).unwrap_or([])
+  rules.any(rule => {
+    let expression = rule.decl.expression
+    if expression.length() <= 1 {
+      return false
+    }
+    if rule.variables.is_empty() {
+      return expression.length() == body.length() + 1 &&
+        expression[1:] == body[:]
+    }
+    let first = expression[1]
+    let last = expression[expression.length() - 1]
+    let first_variable = rule.variables.any(pair => pair.0 == first)
+    let last_variable = rule.variables.any(pair => pair.0 == last)
+    if first_variable && last_variable && rule.anchors.length() <= 1 {
+      return false
+    }
+    if first_variable &&
+      !is_context_boundary_start(body[0], active_f_type, all_zero_ary) {
+      return false
+    }
+    if last_variable &&
+      !is_context_boundary_end(
+        body[body.length() - 1],
+        active_f_type,
+        all_zero_ary,
+      ) {
+      return false
+    }
+    (first_variable || body[0] == first) &&
+    (last_variable || body[body.length() - 1] == last) &&
+    rule.anchors[1:].all(token => body.contains(token))
+  })
+}
+
+///|
+fn build_context_terms(
+  target : MMDecl,
+  active : Array[MMDecl],
+  grammars : Map[String, Array[GoalRule]],
+  bracket_mode : Int32,
+) -> Map[String, Array[Array[String]]] {
+  let active_f_by_type : Map[String, Array[String]] = Map([])
+  let active_f_type : Map[String, String] = Map([])
+  let type_order : Array[String] = []
+  for leaf in active {
+    if leaf.kind == "$f" && leaf.expression.length() == 2 {
+      let tc = leaf.expression[0]
+      let name = leaf.expression[1]
+      if !active_f_by_type.contains(tc) {
+        active_f_by_type[tc] = []
+        type_order.push(tc)
+      }
+      active_f_by_type[tc].push(name)
+      active_f_type[name] = tc
+    }
+  }
+  let zero_ary : Map[String, Map[String, Bool]] = Map([])
+  let all_zero_ary : Map[String, Bool] = Map([])
+  for tc in type_order {
+    let constants : Map[String, Bool] = Map([])
+    for rule in grammars.get(tc).unwrap_or([]) {
+      if rule.variables.is_empty() && rule.decl.expression.length() == 2 {
+        let tok = rule.decl.expression[1]
+        constants[tok] = true
+        all_zero_ary[tok] = true
+      }
+    }
+    zero_ary[tc] = constants
+  }
+  let result : Map[String, Array[Array[String]]] = Map([])
+  let seen : Map[String, Bool] = Map([])
+  let tier2_count : Map[String, Int32] = Map([])
+  for tc in type_order {
+    result[tc] = []
+    tier2_count[tc] = 0
+  }
+  fn add_term(tc : String, tokens : Array[String]) -> Bool {
+    let key = tc + "\n" + expr_key(tokens)
+    if seen.contains(key) {
+      return false
+    }
+    seen[key] = true
+    result[tc].push(tokens)
+    true
+  }
+  let context_exprs : Array[Array[String]] = []
+  if target.expression.length() <= 128 {
+    context_exprs.push(target.expression)
+  }
+  for leaf in active {
+    if context_exprs.length() >= 32 {
+      break
+    }
+    if leaf.kind == "$e" && leaf.expression.length() <= 128 {
+      context_exprs.push(leaf.expression)
+    }
+  }
+  // Priority 1: active $f variables occurring in target or active $e hypotheses.
+  for expr in context_exprs {
+    for i in 1..<expr.length() {
+      let tok = expr[i]
+      if active_f_type.get(tok) is Some(tc) {
+        ignore(add_term(tc, [tok]))
+      }
+    }
+  }
+  // Priority 2a: 0-ary syntax constants occurring in target or active $e hypotheses.
+  for expr in context_exprs {
+    for i in 1..<expr.length() {
+      let tok = expr[i]
+      if !all_zero_ary.contains(tok) {
+        continue
+      }
+      for tc in type_order {
+        if tier2_count[tc] < 8 && zero_ary[tc].contains(tok) {
+          if add_term(tc, [tok]) {
+            tier2_count[tc] = tier2_count[tc] + 1
+          }
+        }
+      }
+    }
+  }
+  // Priority 2b: short balanced compound subterms from target and active $e hypotheses.
+  let grammar_types = type_order.filter(tc => {
+    !grammars.get(tc).unwrap_or([]).is_empty()
+  })
+  for expr in context_exprs {
+    if !grammar_types.any(tc => tier2_count[tc] < 8) {
+      break
+    }
+    let max_len = (expr.length() - 1).min(16)
+    for len in 2..<=max_len {
+      if !grammar_types.any(tc => tier2_count[tc] < 8) {
+        break
+      }
+      for start in 1..<(expr.length() - len + 1) {
+        if !grammar_types.any(tc => tier2_count[tc] < 8) {
+          break
+        }
+        let body = expr[start:start + len].to_owned()
+        if !balanced_for_mode(body, bracket_mode) {
+          continue
+        }
+        for tc in grammar_types {
+          if tier2_count[tc] < 8 &&
+            context_subterm_matches_grammar(
+              grammars, tc, body, active_f_type, all_zero_ary,
+            ) {
+            if add_term(tc, body) {
+              tier2_count[tc] = tier2_count[tc] + 1
+            }
+          }
+        }
+      }
+    }
+  }
+  // Priority 3: at most 2 fallback unused $f variables per typecode.
+  for tc in type_order {
+    let mut fallback : Int32 = 0
+    for name in active_f_by_type[tc] {
+      if fallback >= 2 {
+        break
+      }
+      if add_term(tc, [name]) {
+        fallback += 1
+      }
+    }
+  }
+  result
 }
 
 ///|
@@ -444,9 +832,9 @@ fn goal_disjoint(
   for pair in rule.decl.disjoint {
     let left = goal_binding(subst, pair.0).unwrap_or([])
     let right = goal_binding(subst, pair.1).unwrap_or([])
-    for x in expr_variables_map(left, search.target.active_variables_map) {
-      for y in expr_variables_map(right, search.target.active_variables_map) {
-        if x == y || !has_disjoint_map(search.target.active_disjoint_map, x, y) {
+    for x in expr_variables_map(left, search.active_variables_map) {
+      for y in expr_variables_map(right, search.active_variables_map) {
+        if x == y || !has_disjoint_map(search.active_disjoint_map, x, y) {
           return false
         }
       }
@@ -546,15 +934,43 @@ fn goal_complete_bindings(
       }
     }
   }
-  for leaf in search.active {
-    if leaf.kind != "$f" || leaf.expression[0] != variable.1 {
+  let has_disjoint = rule.decl.disjoint.any(pair => {
+    pair.0 == variable.0 || pair.1 == variable.0
+  })
+  let tried_keys : Map[String, Bool] = Map([])
+  for candidate in search.context_terms.get(variable.1).unwrap_or([]) {
+    tried_keys[expr_key(candidate)] = true
+    let next = subst.copy()
+    next.push((variable.0, candidate))
+    if has_disjoint && !goal_disjoint(search, rule, next) {
       continue
     }
-    let next = subst.copy()
-    next.push((variable.0, leaf.expression[1:].to_owned()))
     goal_complete_bindings(search, rule, next, result, stack)
     if result.length() >= 8 {
       return
+    }
+  }
+  if has_disjoint {
+    // Allow disjoint active $f witnesses beyond the 2-item fallback cap when $d requires one.
+    let mut extra : Int32 = 0
+    for leaf in search.active {
+      if leaf.kind != "$f" || leaf.expression[0] != variable.1 {
+        continue
+      }
+      let body = leaf.expression[1:].to_owned()
+      if tried_keys.contains(expr_key(body)) {
+        continue
+      }
+      let next = subst.copy()
+      next.push((variable.0, body))
+      if !goal_disjoint(search, rule, next) {
+        continue
+      }
+      goal_complete_bindings(search, rule, next, result, stack)
+      extra += 1
+      if result.length() >= 8 || extra >= 2 {
+        return
+      }
     }
   }
 }
@@ -847,7 +1263,8 @@ fn goal_alternatives(
                     expression[1:].to_owned(),
                   )
                 cost += if grammar { expression.length() / 3 } else { 1000 }
-              } else if search.active.any(item => item.expression == expression) {
+              } else if search.active.any(item => item.expression == expression) ||
+                search.solved.contains(expr_key(expression)) {
                 cost -= if premises.contains(expression) { 0 } else { 32 }
               } else {
                 cost += 22 +
@@ -900,7 +1317,16 @@ fn goal_alternatives(
       difference
     }
   })
-  options
+  let deduped : Array[GoalAlternative] = []
+  let seen_premises : Map[String, Bool] = Map([])
+  for option in options {
+    let signature = option.premises.map(expr_key).join("\n")
+    if !seen_premises.contains(signature) {
+      seen_premises[signature] = true
+      deduped.push(option)
+    }
+  }
+  deduped
 }
 
 ///|

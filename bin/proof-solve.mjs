@@ -214,11 +214,13 @@ function directCandidates(observation) {
 
 const noCheckpoint = () => {};
 
-async function solveContract({ live, paired, guided }) {
+async function solveContract({ live, paired, guided, ruleProfile }) {
+  if (ruleProfile && !fixedRuleProfiles.has(ruleProfile)) throw new Error('Invalid witness rule profile');
   const pairedPolicy = paired && await import('./paired-policy.mjs');
   return {
     rounds, actions_per_round: LIMITS.max_actions_per_call, rule_limit: maxRules, rule_bytes: maxRuleBytes,
     ...(paired?.recoverOverlap ? { paired_overlap_recovery: true } : {}),
+    ...(ruleProfile ? { rule_profile: ruleProfile } : {}),
     model: live ? {
       name: model, reasoning_effort: 'low', call_timeout_ms: LIMITS.call_timeout_ms, cumulative_ms: LIMITS.task_timeout_ms,
       instructions: guided ? pairedPolicy.GUIDED_INSTRUCTIONS : pairedPolicy?.PAIRED_INSTRUCTIONS ?? SEARCH_REPAIR_INSTRUCTIONS,
@@ -231,8 +233,9 @@ function sameResult({ oracle, ...result }) {
   return { ...result, c_status: oracle?.status ?? null, candidate_sha256: oracle?.inputSha256 ?? null };
 }
 
-async function executeSolve({ bundle, target, out, policy, live, paired, guided, exportLabel, oracleIdentity,
+async function executeSolve({ bundle, target, out, policy, live, paired, guided, ruleProfile, exportLabel, oracleIdentity,
   published = false, replayFrom, checkpoint = noCheckpoint, saveUnconfirmed }) {
+  if (ruleProfile && !fixedRuleProfiles.has(ruleProfile)) throw new Error('Invalid witness rule profile');
   const pairedPolicy = paired && await import('./paired-policy.mjs');
   const recoverOverlap = paired?.recoverOverlap
     ? (await import('../web/repair-candidates.mjs')).recoverOverlappingCandidates : null;
@@ -241,9 +244,11 @@ async function executeSolve({ bundle, target, out, policy, live, paired, guided,
     await openRepairTask(await coreClient(), { bundle, target_label: target }, { search: true, collectRules: false, exportLabel });
   try {
     const { total } = await opened.rulesPage({ limit: 0 });
+    const profileLabels = ruleProfile ? await witnessContextRules(opened, ruleProfile) : [];
     await record('input.json', { target, source_sha256: hashJson(bundle), goal: opened.goal, oracle: oracleIdentity,
       context_sha256: hashBytes(opened.canonicalText), visible_rules: total,
-      mode: guided ? 'goal_directed' : paired ? 'paired' : live ? 'model' : 'direct', ...(paired ? { paired } : {}) });
+      mode: guided ? 'goal_directed' : paired ? 'paired' : live ? 'model' : 'direct',
+      ...(paired ? { paired } : {}), ...(ruleProfile ? { rule_profile: ruleProfile } : {}) });
     let state = opened.initial;
     let previousCandidates = [];
     let previousRules = [];
@@ -256,9 +261,9 @@ async function executeSolve({ bundle, target, out, policy, live, paired, guided,
       await mkdir(directory, { recursive: true });
       const plan = guided && !live ? await opened.plan() : undefined;
       let projected;
-      if (paired) projected = await opened.observe(state, previousCandidates, previousRules, requestedLabels, plan);
+      if (paired) projected = await opened.observe(state, previousCandidates, previousRules, requestedLabels, plan, profileLabels);
       else {
-        const { rules, windows, bytes, excluded_active } = await retrieveRules(opened, state, previousRules);
+        const { rules, windows, bytes, excluded_active } = await retrieveRules(opened, state, previousRules, { profileLabels });
         const exposed = { ...state, view: availableActive(state.view, rules) };
         projected = { observation: observeSearchRepair(exposed, rules, { enhanced: true, candidate_limit: 2 }, previousCandidates), windows, bytes, excluded_active };
       }
@@ -356,10 +361,10 @@ export async function solveProof(options) {
 
 export async function executePublishedSolve({ source, out, rejudge = false, cli, checkpoint = noCheckpoint }) {
   const frozen = await openSolveArchive(source, { cli });
-  const { launch, bundle, target, paired, guided, exportLabel } = frozen;
+  const { launch, bundle, target, paired, guided, ruleProfile, exportLabel } = frozen;
   const live = launch.transport === 'model';
   if (!live && cli) throw new Error('Cannot add model calls to an offline solve');
-  const contract = await solveContract({ live, paired, guided });
+  const contract = await solveContract({ live, paired, guided, ruleProfile });
   if (!equal(contract, launch.contract)) throw new Error('Changed archived solve contract');
   const policy = !rejudge && live && cli ? codexPolicy({
     cli, model: contract.model.name, captureReceipt: true,
@@ -369,7 +374,7 @@ export async function executePublishedSolve({ source, out, rejudge = false, cli,
   try {
     const saveUnconfirmed = live && !rejudge ? await modelStoppageGuard(out) : undefined;
     return await executeSolve({
-      bundle, target, out, policy, live, paired, guided, exportLabel, oracleIdentity: launch.identity.oracle,
+      bundle, target, out, policy, live, paired, guided, ruleProfile, exportLabel, oracleIdentity: launch.identity.oracle,
       published: true, replayFrom: rejudge ? source : undefined, checkpoint, saveUnconfirmed,
     });
   } finally {
@@ -382,7 +387,7 @@ export async function runPublishedSolve(options) {
   return runArchivedSolve(options.out, { cli: options.cli, checkpoint: options.checkpoint });
 }
 
-const help = 'Usage: node bin/ai-experiment.mjs --solve FILE --theorem LABEL --out NEW_DIRECTORY [--goal-directed] [--with-model --codex-js CLI_JS] [--paired [--selection progress|evidence] [--paths 1|2]] [--recover-overlap]\n' +
+const help = 'Usage: node bin/ai-experiment.mjs --solve FILE --theorem LABEL --out NEW_DIRECTORY [--goal-directed] [--rule-profile foundations-24|typed-foundations-24|typed-recent-8|multi-typed-recent-8] [--with-model --codex-js CLI_JS] [--paired [--selection progress|evidence] [--paths 1|2]] [--recover-overlap]\n' +
   '       node bin/ai-experiment.mjs --solve --resume RUN [--with-model --codex-js CLI_JS]\n' +
   '       node bin/ai-experiment.mjs --solve --rejudge RUN --out NEW_DIRECTORY';
 
@@ -403,12 +408,14 @@ function solveOptions(args, switches, values) {
 
 async function newSolve(file, rest) {
   const options = solveOptions(rest, ['--with-model', '--paired', '--goal-directed', '--recover-overlap'],
-    ['--theorem', '--out', '--codex-js', '--selection', '--paths']);
+    ['--theorem', '--out', '--codex-js', '--selection', '--paths', '--rule-profile']);
   const live = options.has('--with-model');
   if (!file || file.startsWith('--') || !options.has('--out') || !options.has('--theorem') || live !== options.has('--codex-js')) throw new Error(help);
   const guided = options.has('--goal-directed');
   const paired = options.has('--paired') || guided && live;
   const recoverOverlap = options.has('--recover-overlap');
+  const ruleProfile = options.get('--rule-profile');
+  if (ruleProfile && !fixedRuleProfiles.has(ruleProfile)) throw new Error('Invalid witness rule profile');
   if (recoverOverlap && (!paired || !live)) throw new Error('--recover-overlap requires a live paired solve.');
   if ((paired && !live && !guided) || (!paired && (options.has('--selection') || options.has('--paths')))) throw new Error(help);
   const selection = options.get('--selection') ?? 'progress';
@@ -416,7 +423,7 @@ async function newSolve(file, rest) {
   if (!['progress', 'evidence'].includes(selection) || !['1', '2'].includes(pathCount)) throw new Error(help);
   return runPublishedSolve({
     bundle: readBundle(resolve(file)), target: options.get('--theorem'), out: resolve(options.get('--out')),
-    live, cli: live ? resolve(options.get('--codex-js')) : undefined, guided,
+    live, cli: live ? resolve(options.get('--codex-js')) : undefined, guided, ruleProfile,
     paired: paired && { selection, pathLimit: Number(pathCount), ...(recoverOverlap ? { recoverOverlap } : {}) },
   });
 }

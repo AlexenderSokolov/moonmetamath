@@ -1,5 +1,13 @@
 # MoonMetamath 当前进度
 
+## 2026-12-02：0.9.3 优化、实测与发布准备
+
+基于 `v0.9.2`（`44862de`）完成核心验证热路径与 `$d` 校验顺序修复、`goal_search.mbt` 搜索升级（多类型语法、上下文词项绑定、有界单前提前向消去与重复前提去重）、`repair_paired.mbt` 多次使用义务归因修复、`--solve --rule-profile multi-typed-recent-8` 支持、Web 规划子目标交互及 `web/worker-client.mjs` 拆分与宿主公共逻辑去重。
+
+- 本地验收通过核心 JS 与 wasm-gc 各 168 项（`moon fmt --check`、零 `.mbti` 变更、`--deny-warn`）、Node 宿主 229 项（含 `c-wasm-assets` 2 项）、外部样例 79 项、4 个官方大库与 79 项 `mmreference` 对照、双后端 `consumer.mjs`／`downstream.mjs`、`demo.mjs --oracle`、`workbench-demo.mjs --oracle`、`program-verification-evolution.mjs` 与 `package.mjs`（107 条文档内链与便携 CLI）。
+- 多库性能基准：`set.mm`（512 MiB、100m 操作、`verify`）3/3 完整验证 48,097/48,097，中位进程总耗时 10.622 s（范围 10.461–11.697 s，较 0.9.0 的 14.646 s 区间无重叠下降约 27.5%），中位峰值 RSS 726,584 KiB；`hol.mm` 151 定理离线 `goal_plan` 解出 57 题（52 题首轮成候、5 题 64 步前缀全成功零错误）；困难 HOL／NF 12 题面板离线 `goal_plan` 由 3/12 提升至 8/12（HOL 由 0/6 提升至 5/6）并全部经内核验证。
+- 真实 Codex CLI 有界实测（共 8 次模型调用）：`hol-syldan`（1 轮）与 `nf-pm2-61iii`（1 轮）在 `--goal-directed --rule-profile multi-typed-recent-8 --recover-overlap` 下由独立 Metamath C 判为 `valid`，零模型 `--rejudge` 逐字节一致；`hol-pm2-21` 在 `typed-recent-8` 与 `multi-typed-recent-8` 两种档位下均在 3 轮内保持 `requested_rules`（未完成，零模型 `--rejudge` 一致）。
+
 ## 2026-11-04：0.8.0 发布与线上验收完成
 
 正式源码/tag 为 `5ac466d1a9a95c83b8de55428e7011820b159d8f`、`v0.8.0`。CI `41821337175` 的 Windows、Linux、Pages 全部成功；Mooncakes 0.8.0 为 success/has_package。注册表消费者在 JS/wasm-gc 各执行 16 个操作并实际取得 include_report，下游各完成 80 次会话复用及独立导出验证。

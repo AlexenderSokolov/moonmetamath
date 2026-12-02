@@ -82,6 +82,14 @@ pub fn verify_database(db : MMDatabase, limits : Limits) -> MMReport {
   let mut not_checked_count = 0
   let mut resource_limit = false
   let mut operations = 0
+  // Reuse per-context lookup maps across theorems that share immutable snapshot
+  // arrays so verify_database stays O(1) per lookup without retaining maps on MMDecl.
+  let mut cached_vars_arr : Array[String]? = None
+  let mut cached_vars_map : Map[String, Bool]? = None
+  let mut cached_hyps_arr : Array[String]? = None
+  let mut cached_hyps_map : Map[String, Bool]? = None
+  let mut cached_dv_arr : Array[(String, String)]? = None
+  let mut cached_dv_map : Map[(String, String), Bool]? = None
   for index in db.theorem_indices {
     let decl = db.statements[index]
     // Source and proof are immutable. A later bounded attempt cannot revoke
@@ -99,6 +107,17 @@ pub fn verify_database(db : MMDatabase, limits : Limits) -> MMReport {
       max_operations: limits.max_operations - operations,
     }
     let session = new_session(db, index, remaining, "verify")
+    if cached_vars_arr is Some(arr) &&
+      physical_equal(decl.active_variables, arr) {
+      session.active_variables_map = cached_vars_map
+    }
+    if cached_hyps_arr is Some(arr) &&
+      physical_equal(decl.active_hypotheses, arr) {
+      session.active_hypotheses_map = cached_hyps_map
+    }
+    if cached_dv_arr is Some(arr) && physical_equal(decl.active_disjoint, arr) {
+      session.active_disjoint_map = cached_dv_map
+    }
     let result = match execute_proof(session) {
       Err(err) => Err(err)
       Ok(_) =>
@@ -106,6 +125,18 @@ pub fn verify_database(db : MMDatabase, limits : Limits) -> MMReport {
           Err(err) => Err(err)
           Ok(_) => Ok(())
         }
+    }
+    if session.active_variables_map is Some(map) {
+      cached_vars_arr = Some(decl.active_variables)
+      cached_vars_map = Some(map)
+    }
+    if session.active_hypotheses_map is Some(map) {
+      cached_hyps_arr = Some(decl.active_hypotheses)
+      cached_hyps_map = Some(map)
+    }
+    if session.active_disjoint_map is Some(map) {
+      cached_dv_arr = Some(decl.active_disjoint)
+      cached_dv_map = Some(map)
     }
     operations = operations + session.operations
     match result {

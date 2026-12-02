@@ -155,8 +155,9 @@ function finishDescription(code) {
   return finishExplanation[code] ? `${finishExplanation[code]}（${code}）` : code;
 }
 
-function renderPlanning(plan) {
+function renderPlanning(plan, { disabled = false, open = false, onInspectRule, onAppendRule } = {}) {
   const holder = get('repair-planning');
+  const wasOpen = holder.querySelector('details')?.open ?? false;
   holder.replaceChildren();
   holder.hidden = !plan;
   if (!plan) return;
@@ -169,9 +170,30 @@ function renderPlanning(plan) {
   ].filter(Boolean).join(' · '), 'muted');
   if (plan.subgoals.length) {
     const details = add(holder, 'details', '');
+    details.open = wasOpen;
     add(details, 'summary', '规划涉及的规则与必要前提');
     for (const hint of plan.subgoals) {
-      add(details, 'p', hint.rule, 'math');
+      if (onInspectRule || (onAppendRule && open)) {
+        const row = add(details, 'div', '', 'repair-subgoal-row');
+        if (onInspectRule) {
+          const button = add(row, 'button', hint.rule, 'button quiet small math repair-subgoal-rule');
+          button.type = 'button';
+          button.disabled = disabled;
+          button.title = `在规则栏查找 ${hint.rule}`;
+          button.addEventListener('click', () => onInspectRule(hint.rule));
+        } else {
+          add(row, 'p', hint.rule, 'math');
+        }
+        if (onAppendRule && open) {
+          const append = add(row, 'button', '加入候选 1', 'button secondary small repair-subgoal-append');
+          append.type = 'button';
+          append.disabled = disabled;
+          append.title = `将 ${hint.rule} 追加到候选 1`;
+          append.addEventListener('click', () => onAppendRule(hint.rule));
+        }
+      } else {
+        add(details, 'p', hint.rule, 'math');
+      }
       for (const premise of hint.premises) add(details, 'p', premise.join(' '), 'math');
     }
   }
@@ -221,7 +243,7 @@ function renderPaths(repair, pathLabels) {
   }
 }
 
-export function renderRepair(repair, disabled, history) {
+export function renderRepair(repair, disabled, history, actions = {}) {
   get('repair-start').hidden = !!repair;
   get('repair-start').disabled = disabled;
   get('repair-close').hidden = !repair;
@@ -233,7 +255,7 @@ export function renderRepair(repair, disabled, history) {
   const open = !!repair && repair.state === 'open';
   const paired = repair?.mode === 'paired_search';
   get('repair-plan').disabled = disabled || (!!repair && !open);
-  renderPlanning(history?.planning);
+  renderPlanning(history?.planning, { disabled, open, ...actions });
   get('repair-overlap-field').hidden = !paired || !open;
   get('repair-overlap').disabled = disabled || !paired || !open;
   for (const i of [1, 2]) {

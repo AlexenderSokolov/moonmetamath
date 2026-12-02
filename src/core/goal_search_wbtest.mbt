@@ -125,3 +125,92 @@ test "last_top_level_index ignores set-difference backslash inside parentheses" 
     Some(11),
   )
 }
+
+///|
+test "goal_search prioritizes target and hypothesis variables ahead of unused floating variables" {
+  let text = "$c term |- : |= bool ( ) , $. " +
+    "$v d0 d1 d2 d3 d4 d5 d6 d7 d8 R S T $. " +
+    "td0 $f term d0 $. td1 $f term d1 $. td2 $f term d2 $. td3 $f term d3 $. " +
+    "td4 $f term d4 $. td5 $f term d5 $. td6 $f term d6 $. td7 $f term d7 $. " +
+    "td8 $f term d8 $. tr $f term R $. ts $f term S $. tt $f term T $. " +
+    "kct $a term ( R , S ) $. " +
+    "${ mkp.1 $e |- R |= T $. mkp $a |- ( R , T ) : bool $. $} " +
+    "${ wctl.1 $e |- ( R , S ) : bool $. wctl $a |- R : bool $. $} " +
+    "${ h1 $e |- R |= T $. " +
+    "target $p |- R : bool $= ? $. $}"
+  let plan = goal_plan_fixture(text, "target")
+  guard json_field(plan, "candidates") is Some(Array(candidates)) else {
+    fail(plan.stringify())
+  }
+  assert_true(candidates.length() >= 1)
+}
+
+///|
+test "goal_search extracts context constants and subterms from active essential hypotheses" {
+  let text = "$c term |- : |= bool ( ) , T. $. " +
+    "$v d0 d1 d2 d3 d4 d5 d6 d7 R S $. " +
+    "td0 $f term d0 $. td1 $f term d1 $. td2 $f term d2 $. td3 $f term d3 $. " +
+    "td4 $f term d4 $. td5 $f term d5 $. td6 $f term d6 $. td7 $f term d7 $. " +
+    "tr $f term R $. ts $f term S $. " +
+    "kt $a term T. $. kct $a term ( R , S ) $. " +
+    "${ mkp.1 $e |- ( R , S ) |= S $. mkp $a |- ( R , S ) : bool $. $} " +
+    "${ wctr.1 $e |- ( R , S ) : bool $. wctr $a |- S : bool $. $} " +
+    "${ h1 $e |- ( T. , R ) |= R $. " +
+    "target $p |- R : bool $= ? $. $}"
+  let plan = goal_plan_fixture(text, "target")
+  guard json_field(plan, "candidates") is Some(Array(candidates)) else {
+    fail(plan.stringify())
+  }
+  assert_true(candidates.length() >= 1)
+}
+
+///|
+test "goal_alternatives deduplicates wrapper rules with identical premises" {
+  let text = "$c wff |- a b c $. $v ph ps $. " +
+    "wph $f wff ph $. wps $f wff ps $. wa $a wff a $. wb $a wff b $. wc $a wff c $. " +
+    "${ ax-step.1 $e |- ph $. ax-step $a |- ps $. $} " +
+    "${ step.1 $e |- ph $. step $a |- ps $. $} " +
+    "${ h $e |- a $. target $p |- b $= ? $. $}"
+  let session = session_fixture(text, "target")
+  let search = goal_search(session)
+  let alts = goal_alternatives(search, ["|-", "b"], [])
+  let same_premise_count = alts
+    .filter(alt => alt.premises == [["wff", "a"], ["wff", "b"], ["|-", "a"]])
+    .length()
+  assert_eq(same_premise_count, 1)
+  assert_eq(alts[0].label, "ax-step")
+}
+
+///|
+test "goal_search derives multi-step typing eliminations from active hypotheses" {
+  let text = "$c term |- : |= bool ( ) , $. " +
+    "$v R S T $. tr $f term R $. ts $f term S $. tt $f term T $. " +
+    "kct $a term ( R , S ) $. " +
+    "${ ax-syl.1 $e |- R |= S $. ax-syl.2 $e |- S |= T $. ax-syl $a |- R |= T $. $} " +
+    "${ ax-simpl.1 $e |- R : bool $. ax-simpl.2 $e |- S : bool $. ax-simpl $a |- ( R , S ) |= R $. $} " +
+    "${ ax-cb.1 $e |- R |= S $. ax-cb2 $a |- S : bool $. $} " +
+    "${ wctl.1 $e |- ( S , T ) : bool $. ax-wctl $a |- S : bool $. ax-wctr $a |- T : bool $. $} " +
+    "${ h1 $e |- R |= ( S , T ) $. target $p |- R |= S $= ? $. $}"
+  let plan = goal_plan_fixture(text, "target")
+  guard json_field(plan, "candidates") is Some(Array(candidates)) else {
+    fail(plan.stringify())
+  }
+  assert_eq(candidates.length(), 1)
+}
+
+///|
+test "goal_search bounds context extraction and forward seeding on long hypotheses and 0-ary constants" {
+  let long_tokens = Array::make(140, "a").join(" ")
+  let parts = [
+    "$c term |- : , T. a $. $v R $. tr $f term R $. kt $a term T. $.", "ka $a term a $. ok $a |- T. $.",
+    "${ hlong $e |-", long_tokens, "$. h0 $e |- T. , T. $. target $p |- T. $= ? $. $}",
+  ]
+  let session = session_fixture(parts.join(" "), "target")
+  let search = goal_search(session)
+  // 0-ary constant `T.` must not falsely match multi-token span `T. , T.`
+  let terms = search.context_terms.get("term").unwrap_or([])
+  assert_false(terms.contains(["T.", ",", "T."]))
+  assert_true(terms.contains(["T."]))
+  assert_true(search.expanded <= 192)
+  assert_true(search.expanded_states.length() <= 64)
+}

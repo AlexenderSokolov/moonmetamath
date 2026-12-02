@@ -78,3 +78,33 @@ test('guided solve resets status from requested_rules when later rounds submit w
   });
   assert.equal(result.status, 'not_completed');
 });
+
+test('solveProof applies multi-typed-recent-8 ruleProfile across multiple syntax types', async () => {
+  const filler = Array.from({ length: 40 }, (_, i) => `pad${i} $a |- a $.`).join('\n');
+  const text = `$c var type term |- a b $. $v x al A $. vx $f var x $. hal $f type al $. ta $f term A $.
+    ht $a type b $. kt $a term a $. ${filler}
+    \${ h1 $e |- a $. recent-win $a |- b $. $}
+    target $p |- b $= ? $.`;
+  const parent = await mkdtemp(join(root, 'artifacts', 'proof-solve-'));
+  const out = join(parent, 'run');
+  let seen = [];
+  await solveProof({
+    bundle: { entry: 'multi.mm', sources: [{ source_id: 'multi.mm', text }] },
+    target: 'target', out, ruleProfile: 'multi-typed-recent-8',
+    policy: async observation => {
+      seen = observation.available_rules.map(rule => rule.label);
+      return {
+        transport: 'official-codex-cli-chatgpt-auth', exit_code: 0, stderr: '', reason: null,
+        stdout: [
+          { type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify({ candidates: [{ base: 'current', labels: ['pad0'] }] }) } },
+          { type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 2 } },
+        ].map(event => JSON.stringify(event)).join('\n'),
+      };
+    },
+  });
+  assert.ok(seen.includes('ht'), 'expected type syntax rule from multi-typed-recent-8');
+  assert.ok(seen.includes('kt'), 'expected term syntax rule from multi-typed-recent-8');
+  assert.ok(seen.includes('recent-win'), 'expected recent goal rule from multi-typed-recent-8');
+  const { value: input } = JSON.parse(await readFile(join(out, 'input.json'), 'utf8'));
+  assert.equal(input.rule_profile, 'multi-typed-recent-8');
+});

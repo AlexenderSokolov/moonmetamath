@@ -1,5 +1,11 @@
 # MoonMetamath 实现与复用卡片
 
+## 2026-12-02 0.9.3 核心热路径、目标规划与困难 HOL／NF 修复
+
+- **关键架构经验（大库内存边界）**：在 `MMDecl`（`set.mm` 共 254,647 条声明）上常驻活动假设／不交变量哈希表会导致 512 MiB 甚至 2 GiB 下加载 OOM。改为在 `MMSession` 上惰性构建、`verify_database` 内以单槽 `physical_equal` 跨定理复用、解析器在 `$}` 退出作用域时直接恢复入栈前保存的父不可变快照数组，并共享空数组常量，兼顾 `O(1)` 查表与低驻留堆（`set.mm` 512 MiB `verify` 3/3 通过 48,097/48,097，中位总耗时 10.622 s，中位峰值 RSS 726,584 KiB）。
+- **目标导向规划（`src/core/goal_search.mbt`）**：针对多类型 HOL 语料新增上下文词项优先绑定（目标与 `$e` 出现变量 → 0 元常量与短平衡子项 → 受限兜底 `$f`）、有界 1 前提收缩／类型提取前向消去闭包（严格限制 192 展开与 64 状态以免饿死主搜索）及 `goal_alternatives` 相同前提签名去重；困难 HOL／NF 12 题面板离线解出率由 3/12 升至 8/12（HOL 0/6 → 5/6），`hol.mm` 151 题解出 57 题且零失败步。
+- **工程与前端复用**：拆分 `web/worker-client.mjs`、统一 `bin/experiment-common.mjs`、为 `--solve` 冻结 `--rule-profile`（含 `multi-typed-recent-8`），并在 Web 规划区通过 `rules_exact` 实现精确规则检视与候选 1 填入。独立 diff 审查发现的 2 项重要边界与 7 项细节问题已全部修闭。真实 Codex CLI 8 次有界调用中 `hol-syldan` 与 `nf-pm2-61iii` 首轮通过独立 Metamath C 核验与零模型 `--rejudge`，`hol-pm2-21` 在 3 轮内未完成（保留真实负结果）。
+
 ## 2026-11-28 静态 Web 的 Metamath C 检查
 
 从锁定的 `metamath-exe` C 源码用 Emscripten 4.0.23 编译批处理程序。Web Worker 通过虚拟文件系统读取与下载共用的证明字节，复用原生检查器的裁决解析。静态站点将 Wasm、加载文件、构建摘要和对应源码一同交付。此次已生成 550,499 字节的 Wasm，并构建到 `artifacts/static-c-wasm-20261128/`。完成了源码审查和产物摘要核对，浏览器运行、证明用例和模型评测均未执行。 [构建与用法](../docs/CLI.md#独立-c-检查)

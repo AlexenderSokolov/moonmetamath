@@ -768,6 +768,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     await freezeHarderWitness(resolve(args[1]), { ruleProfile: 'typed-recent-8' });
   } else if (flag === '--harder-typed-recent-screened' && args[0] === '--out' && args.length === 2) {
     await freezeHarderWitness(resolve(args[1]), { ruleProfile: 'typed-recent-8', screenNF: true });
+  } else if (flag === '--harder-multi-typed-recent' && args[0] === '--out' && args.length === 2) {
+    await freezeHarderWitness(resolve(args[1]), { ruleProfile: 'multi-typed-recent-8' });
+  } else if (flag === '--harder-multi-typed-recent-screened' && args[0] === '--out' && args.length === 2) {
+    await freezeHarderWitness(resolve(args[1]), { ruleProfile: 'multi-typed-recent-8', screenNF: true });
   } else if (flag === '--from' && args[1] === '--out' && args.length === 3) {
     const source = await readFile(resolve(args[0]));
     const { pilot, formal } = freezeWitnessCohorts(JSON.parse(source));
@@ -777,6 +781,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     await writeFile(join(out, 'witness-pilot.json'), JSON.stringify({ ...pilot, historical_sha256: hashBytes(source) }) + '\n', { flag: 'wx' });
     await writeFile(join(out, 'witness-factorial.json'), JSON.stringify({ ...formal, historical_sha256: hashBytes(source) }) + '\n', { flag: 'wx' });
   } else {
-    throw new Error('Usage: node scripts/paired-witness-cohort.mjs (--from OLD_COHORT | --controls | --fresh | --hol-supplement | --harder | --harder-foundations | --harder-typed-foundations | --harder-typed-recent | --harder-typed-recent-screened) --out DIR');
+    throw new Error('Usage: node scripts/paired-witness-cohort.mjs (--from OLD_COHORT | --controls | --fresh | --hol-supplement | --harder | --harder-foundations | --harder-typed-foundations | --harder-typed-recent | --harder-typed-recent-screened | --harder-multi-typed-recent | --harder-multi-typed-recent-screened) --out DIR');
   }
 }

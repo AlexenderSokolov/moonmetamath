@@ -55,7 +55,7 @@ fn create_goal_with_report(
       Some(order) => order < target.order
       None => false
     }
-    if !is_const && !target.active_variables_map.contains(token) {
+    if !is_const && !session_active_variables_map(context).contains(token) {
       return Err(
         proof_error(
           target,

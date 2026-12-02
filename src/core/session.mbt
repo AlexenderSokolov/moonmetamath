@@ -11,6 +11,9 @@ pub struct MMSession {
   priv mut labels : Array[String]
   priv mut operations : Int32
   priv mut retained_tokens : Int32
+  priv mut active_variables_map : Map[String, Bool]?
+  priv mut active_hypotheses_map : Map[String, Bool]?
+  priv mut active_disjoint_map : Map[(String, String), Bool]?
 }
 
 ///|
@@ -43,6 +46,59 @@ fn new_session(
     labels: [],
     operations: 0,
     retained_tokens: 0,
+    active_variables_map: None,
+    active_hypotheses_map: None,
+    active_disjoint_map: None,
+  }
+}
+
+///|
+fn session_active_variables_map(session : MMSession) -> Map[String, Bool] {
+  match session.active_variables_map {
+    Some(map) => map
+    None => {
+      let target = session.db.statements[session.target_index]
+      let map : Map[String, Bool] = Map([])
+      for variable in target.active_variables {
+        map.set(variable, true)
+      }
+      session.active_variables_map = Some(map)
+      map
+    }
+  }
+}
+
+///|
+fn session_active_hypotheses_map(session : MMSession) -> Map[String, Bool] {
+  match session.active_hypotheses_map {
+    Some(map) => map
+    None => {
+      let target = session.db.statements[session.target_index]
+      let map : Map[String, Bool] = Map([])
+      for label in target.active_hypotheses {
+        map.set(label, true)
+      }
+      session.active_hypotheses_map = Some(map)
+      map
+    }
+  }
+}
+
+///|
+fn session_active_disjoint_map(
+  session : MMSession,
+) -> Map[(String, String), Bool] {
+  match session.active_disjoint_map {
+    Some(map) => map
+    None => {
+      let target = session.db.statements[session.target_index]
+      let map : Map[(String, String), Bool] = Map([])
+      for pair in target.active_disjoint {
+        map.set(pair, true)
+      }
+      session.active_disjoint_map = Some(map)
+      map
+    }
   }
 }
 
@@ -187,6 +243,9 @@ fn copy_session(session : MMSession) -> MMSession {
     labels: session.labels.copy(),
     operations: session.operations,
     retained_tokens: session.retained_tokens,
+    active_variables_map: session.active_variables_map,
+    active_hypotheses_map: session.active_hypotheses_map,
+    active_disjoint_map: session.active_disjoint_map,
   }
 }
 
@@ -246,6 +305,9 @@ fn replay_prefix(
     session.limits,
     "construct",
   )
+  replay.active_variables_map = session.active_variables_map
+  replay.active_hypotheses_map = session.active_hypotheses_map
+  replay.active_disjoint_map = session.active_disjoint_map
   for i = 0; i < successful_step_count; i = i + 1 {
     if before_step is Some(count) {
       count()

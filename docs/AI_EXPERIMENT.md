@@ -105,8 +105,10 @@ turn metadata; any tool or command execution item aborts and cannot count as a
 model success. It requires a complete turn and exactly one structured assistant
 response. Stderr warnings are retained with known credential values and
 credential-bearing URLs redacted. Timeout termination includes the spawned process
-tree on Windows. The temporary schema/policy directories are intentionally left
-in place; this experiment does not delete files.
+tree on Windows. Ephemeral `moonmm-policy-*` directories created under `os.tmpdir()`
+are removed in a best-effort `finally` handler after each call so temporary policy
+files do not accumulate across runs; repository files and output artifacts are never
+deleted.
 
 These controls constrain the configured model workflow. They do not make a claim
 that the CLI process is an operating-system security sandbox against a malicious
@@ -390,11 +392,19 @@ focused policy, host policy files, model identity, and disjoint pilot and formal
 theorem labels before using the pilot receipt. The independent C checker
 decides completion.
 
+An individual `--solve` run can also pass `--rule-profile <profile>` (accepting
+`foundations-24`, `typed-foundations-24`, `typed-recent-8`, or `multi-typed-recent-8`)
+to apply a fixed rule retrieval profile; the chosen profile is frozen in `launch.json`
+and preserved across `--resume` and `--rejudge`.
+
 For a harder HOL/NF cohort, `node scripts/paired-witness-cohort.mjs
---harder-foundations --out NEW_DIR` runs the offline selection and independent
+--harder-foundations --out NEW_DIR` (or `--harder-multi-typed-recent-screened`
+for `multi-typed-recent-8`) runs the offline selection and independent
 C preflight. The `foundations-24` rule profile retains up to 24 early assertions
 of the goal type and 24 early assertions of other types, in declaration order,
-as the search window advances. It uses visible declarations without reading
+as the search window advances; `multi-typed-recent-8` distributes the 24 syntax
+slots round-robin across all active non-goal types and appends the 8 most recent
+goal-type assertions. It uses visible declarations without reading
 reference proofs. All arms use the same profile and the same 96-rule and 48 KiB
 limits. The launch binds the profile with the cohort. Model prompts, call
 limits, and action and execution budgets are the same as the focused formal

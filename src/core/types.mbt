@@ -24,11 +24,8 @@ pub struct MMDecl {
   priv hypothesis_indices : Array[Int32]
   priv disjoint : Array[(String, String)]
   priv active_disjoint : Array[(String, String)]
-  priv active_disjoint_map : Map[(String, String), Bool]
   priv active_variables : Array[String]
-  priv active_variables_map : Map[String, Bool]
   priv active_hypotheses : Array[String]
-  priv active_hypotheses_map : Map[String, Bool]
   priv mut status : String
   priv source : String
   priv start : Int32

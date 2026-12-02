@@ -165,3 +165,25 @@ test('repair: paired workbench follows the frozen plan, restores a held path and
   await expect(page.locator('#stack')).toContainText('t c');
   await expect(page.locator('#export')).toBeEnabled();
 });
+
+test('repair: goal_plan subgoal actions inspect exact rules and append labels end-to-end', async ({ page }) => {
+  await page.goto(process.env.MOONMM_WEB_URL || '/web/');
+  await expect(page.locator('#restart')).toBeEnabled({ timeout: 30000 });
+  await page.locator('.upload > summary').click();
+  const filler = Array.from({ length: 25 }, (_, i) => `r${i}_rule $a t a $.`).join(' ');
+  const buffer = Buffer.from(`$c t a b c $. ${filler} \${ h $e t b $. rule $a t c $. $} target $p t c $= ? $.`);
+  await page.locator('#files').setInputFiles({ name: 'plan-subgoal.mm', mimeType: 'text/plain', buffer });
+  await page.locator('#load-upload').click();
+  await expect(page.locator('#target-label')).toHaveText('target');
+  await page.locator('#repair-plan').click();
+  await expect(page.locator('#repair-planning')).toContainText('规划涉及的规则与必要前提');
+  const details = page.locator('#repair-planning details');
+  const ruleButton = page.locator('#repair-planning .repair-subgoal-rule').first();
+  await details.locator('summary').click();
+  await expect(ruleButton).toBeVisible();
+  await ruleButton.click();
+  await expect(ruleButton).toBeVisible();
+  await expect(page.locator('#rule-detail')).toContainText('rule · $a');
+  await page.locator('#repair-planning .repair-subgoal-append').first().click();
+  await expect(page.locator('#repair-labels-1')).toHaveValue('rule');
+});

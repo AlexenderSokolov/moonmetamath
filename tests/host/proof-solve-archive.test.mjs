@@ -108,3 +108,25 @@ test('an archived dispatch without a reply records unknown completion without re
   const replayed = await runArchivedSolve(out, { out: join(dir, 'rejudge'), rejudge: true });
   assert.deepEqual(replayed, result);
 });
+
+test('standalone CLI --rule-profile freezes profile in launch contract and survives resume and rejudge', { timeout: 25000 }, async () => {
+  const dir = await workDirectory();
+  const file = join(dir, 'solve.mm');
+  const out = join(dir, 'run');
+  const replay = join(dir, 'rejudge');
+  await writeFile(file, text);
+  const original = command(file, '--theorem', target, '--out', out, '--goal-directed', '--rule-profile', 'multi-typed-recent-8');
+  assert.equal(original.status, 'verified');
+  const launch = await getRecord(join(out, 'launch.json'));
+  assert.equal(launch.rule_profile, 'multi-typed-recent-8');
+  assert.equal(launch.contract.rule_profile, 'multi-typed-recent-8');
+  assert.equal(command('--resume', out).oracle.inputSha256, original.oracle.inputSha256);
+  const replayed = command('--rejudge', out, '--out', replay);
+  assert.equal(replayed.status, 'verified');
+  assert.equal(replayed.oracle.inputSha256, original.oracle.inputSha256);
+  const bad = spawnSync(process.execPath, [
+    'bin/ai-experiment.mjs', '--solve', file, '--theorem', target, '--out', join(dir, 'bad'), '--rule-profile', 'bogus',
+  ], { cwd: root, encoding: 'utf8', timeout: 15000 });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /Invalid witness rule profile/);
+});

@@ -12,11 +12,8 @@ priv struct MMEnv {
   // Snapshots are private, immutable after publication, and independent of the
   // mutable environment arrays. Only the changed component is invalidated.
   mut variables_snapshot : Array[String]?
-  mut variables_map_snapshot : Map[String, Bool]?
   mut hypotheses_snapshot : Array[String]?
-  mut hypotheses_map_snapshot : Map[String, Bool]?
   mut disjoint_snapshot : Array[(String, String)]?
-  mut disjoint_map_snapshot : Map[(String, String), Bool]?
   statements : Array[MMDecl]
   labels : Map[String, Int32]
 }
@@ -34,11 +31,8 @@ fn new_env() -> MMEnv {
     disjoint: [],
     disjoint_set: Map([]),
     variables_snapshot: None,
-    variables_map_snapshot: None,
     hypotheses_snapshot: None,
-    hypotheses_map_snapshot: None,
     disjoint_snapshot: None,
-    disjoint_map_snapshot: None,
     statements: [],
     labels: Map([]),
   }
@@ -57,21 +51,6 @@ fn snapshot_variables(env : MMEnv) -> Array[String] {
 }
 
 ///|
-fn snapshot_variables_map(env : MMEnv) -> Map[String, Bool] {
-  match env.variables_map_snapshot {
-    Some(snapshot) => snapshot
-    None => {
-      let snapshot : Map[String, Bool] = Map([])
-      for variable in env.variables {
-        snapshot.set(variable, true)
-      }
-      env.variables_map_snapshot = Some(snapshot)
-      snapshot
-    }
-  }
-}
-
-///|
 fn snapshot_hypotheses(env : MMEnv) -> Array[String] {
   match env.hypotheses_snapshot {
     Some(snapshot) => snapshot
@@ -84,42 +63,12 @@ fn snapshot_hypotheses(env : MMEnv) -> Array[String] {
 }
 
 ///|
-fn snapshot_hypotheses_map(env : MMEnv) -> Map[String, Bool] {
-  match env.hypotheses_map_snapshot {
-    Some(snapshot) => snapshot
-    None => {
-      let snapshot : Map[String, Bool] = Map([])
-      for idx in env.hypotheses {
-        snapshot.set(env.statements[idx].label, true)
-      }
-      env.hypotheses_map_snapshot = Some(snapshot)
-      snapshot
-    }
-  }
-}
-
-///|
 fn snapshot_disjoint(env : MMEnv) -> Array[(String, String)] {
   match env.disjoint_snapshot {
     Some(snapshot) => snapshot
     None => {
       let snapshot = env.disjoint.copy()
       env.disjoint_snapshot = Some(snapshot)
-      snapshot
-    }
-  }
-}
-
-///|
-fn snapshot_disjoint_map(env : MMEnv) -> Map[(String, String), Bool] {
-  match env.disjoint_map_snapshot {
-    Some(snapshot) => snapshot
-    None => {
-      let snapshot : Map[(String, String), Bool] = Map([])
-      for pair in env.disjoint {
-        snapshot.set(pair, true)
-      }
-      env.disjoint_map_snapshot = Some(snapshot)
       snapshot
     }
   }
@@ -205,6 +154,15 @@ fn check_expression(
 }
 
 ///|
+let empty_strings : Array[String] = []
+
+///|
+let empty_ints : Array[Int32] = []
+
+///|
+let empty_pairs : Array[(String, String)] = []
+
+///|
 fn add_decl(
   env : MMEnv,
   label : String,
@@ -239,9 +197,9 @@ fn add_decl(
       )
     }
   }
-  let mandatory : Array[String] = []
-  let mandatory_indices : Array[Int32] = []
-  let mandatory_d : Array[(String, String)] = []
+  let mut mandatory = empty_strings
+  let mut mandatory_indices = empty_ints
+  let mut mandatory_d = empty_pairs
   if kind == "$a" || kind == "$p" {
     let variables : Array[String] = []
     let variable_set : Map[String, Bool] = Map([])
@@ -275,36 +233,51 @@ fn add_decl(
         )
       }
     }
+    let hyp_labels : Array[String] = []
+    let hyp_indices : Array[Int32] = []
     for idx in env.hypotheses {
       let h = env.statements[idx]
       if h.kind == "$e" ||
         (h.kind == "$f" && variable_set.contains(h.expression[1])) {
-        mandatory.push(h.label)
-        mandatory_indices.push(idx)
+        hyp_labels.push(h.label)
+        hyp_indices.push(idx)
       }
     }
+    if !hyp_labels.is_empty() {
+      mandatory = hyp_labels
+      mandatory_indices = hyp_indices
+    }
+    let dv_pairs : Array[(String, String)] = []
     for pair in env.disjoint {
       if variable_set.contains(pair.0) && variable_set.contains(pair.1) {
-        mandatory_d.push(pair)
+        dv_pairs.push(pair)
       }
+    }
+    if !dv_pairs.is_empty() {
+      mandatory_d = dv_pairs
     }
   }
   let index = env.statements.length()
   let declaration : MMDecl = {
     label,
     kind,
-    expression,
-    proof,
+    expression: if expression.is_empty() {
+      empty_strings
+    } else {
+      expression
+    },
+    proof: if proof.is_empty() {
+      empty_strings
+    } else {
+      proof
+    },
     order: index,
     hypotheses: mandatory,
     hypothesis_indices: mandatory_indices,
     disjoint: mandatory_d,
     active_disjoint: snapshot_disjoint(env),
-    active_disjoint_map: snapshot_disjoint_map(env),
     active_variables: snapshot_variables(env),
-    active_variables_map: snapshot_variables_map(env),
     active_hypotheses: snapshot_hypotheses(env),
-    active_hypotheses_map: snapshot_hypotheses_map(env),
     status: if kind == "$p" {
       "not_checked"
     } else if kind == "$a" {
@@ -325,7 +298,6 @@ fn add_decl(
   if kind == "$f" || kind == "$e" {
     env.hypotheses.push(index)
     env.hypotheses_snapshot = None
-    env.hypotheses_map_snapshot = None
     if kind == "$f" {
       env.active_f_map.set(expression[1], index)
     }

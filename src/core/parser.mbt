@@ -136,7 +136,17 @@ fn parse_file(
   }
   state.token_count = state.token_count + token_count
   let env = state.env
-  let scopes : Array[(Int32, Int32, Int32, MMToken)] = []
+  let scopes : Array[
+    (
+      Int32,
+      Int32,
+      Int32,
+      Array[String]?,
+      Array[String]?,
+      Array[(String, String)]?,
+      MMToken,
+    ),
+  ] = []
   while true {
     let tokens = match next_parse_chunk(scanner) {
       Ok(tokens) => tokens
@@ -195,6 +205,9 @@ fn parse_file(
           env.variables.length(),
           env.hypotheses.length(),
           env.disjoint.length(),
+          env.variables_snapshot,
+          env.hypotheses_snapshot,
+          env.disjoint_snapshot,
           first,
         ),
       )
@@ -208,10 +221,9 @@ fn parse_file(
               first, "unexpected_scope_end", "Scope closes outside this source",
             ),
           )
-        Some((v, h, d, _)) => {
+        Some((v, h, d, v_snap, h_snap, d_snap, _)) => {
           if env.variables.length() > v {
-            env.variables_snapshot = None
-            env.variables_map_snapshot = None
+            env.variables_snapshot = v_snap
           }
           while env.variables.length() > v {
             match env.variables.pop() {
@@ -220,8 +232,7 @@ fn parse_file(
             }
           }
           if env.hypotheses.length() > h {
-            env.hypotheses_snapshot = None
-            env.hypotheses_map_snapshot = None
+            env.hypotheses_snapshot = h_snap
           }
           while env.hypotheses.length() > h {
             match env.hypotheses.pop() {
@@ -235,8 +246,7 @@ fn parse_file(
             }
           }
           if env.disjoint.length() > d {
-            env.disjoint_snapshot = None
-            env.disjoint_map_snapshot = None
+            env.disjoint_snapshot = d_snap
           }
           while env.disjoint.length() > d {
             match env.disjoint.pop() {
@@ -370,7 +380,6 @@ fn parse_file(
           env.active_variables_set.set(symbol, true)
           env.variables.push(symbol)
           env.variables_snapshot = None
-          env.variables_map_snapshot = None
         }
       }
     } else if kind == "$d" {
@@ -414,7 +423,6 @@ fn parse_file(
             env.disjoint_set.set(pair, true)
             env.disjoint.push(pair)
             env.disjoint_snapshot = None
-            env.disjoint_map_snapshot = None
           }
         }
       }
@@ -473,7 +481,7 @@ fn parse_file(
   if scopes.length() != 0 {
     return Err(
       token_error(
-        scopes[scopes.length() - 1].3,
+        scopes[scopes.length() - 1].6,
         "unclosed_scope",
         "Scope is not terminated within this source",
       ),

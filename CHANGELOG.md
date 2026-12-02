@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.3 · 2026-12-02
+
+- **Core verification and memory efficiency**:
+  - Fix Metamath `$d` validation order in `proof_step.mbt` so all floating and essential hypotheses are checked before disjoint-variable checks.
+  - Eliminate `O(N^2)` hot paths in lexer, parser, environment, rule scanning, and `$d` verification while moving active lookup maps to lazy session-scoped caches and restoring immutable parent scope snapshots on `$}` (preserving 512 MiB `set.mm` full 48,097-proof verification at 10.62 s median wall time).
+- **Goal-directed planning and harder HOL/NF repair**:
+  - Generalize `goal_search.mbt` syntax grammar activation and bracket balancing across multi-type HOL and interval corpora, keep recent trailing lemmas alongside foundational and late syntax rules within the 4,096-rule budget, add relevance-ordered context term binding, bounded 1-premise forward elimination closure, and duplicate-premise alternative deduplication, and prevent cycle/limit aborts from poisoning negative caches.
+  - Fix `repair_paired.mbt` multi-use obligation accounting when a candidate fails on a later occurrence of the same rule, and fix single-path checkpoint alias filtering and non-mutating witness requirements across `paired-policy.mjs` and `paired-report.mjs`.
+- **CLI, Web workbench, and host reliability**:
+  - Add `multi-typed-recent-8` round-robin multi-type syntax retrieval and `--rule-profile` support to standalone `--solve` (frozen in `launch.json` and preserved across `--resume` and `--rejudge`).
+  - Make `goal_plan` subgoal rules interactive in the browser workbench (`rules_exact` exact inspection and one-click append to candidate 1) while preserving open `<details>` state and extracting `web/worker-client.mjs`.
+  - Clean up ephemeral `os.tmpdir()/moonmm-policy-*` directories in `bin/ai-transport.mjs`, fix CLI pre-scanner flag handling and stdio prototype hardening, and remove duplicated host helpers.
+
 ## 0.9.2 · 2026-11-28
 
 - Stabilize the synthetic deadline regression by checking the whole-process timeout separately from interrupted-phase telemetry. The 600 ms test deadline stays in place.

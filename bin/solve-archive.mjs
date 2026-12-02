@@ -11,21 +11,26 @@ const kind = 'proof-solve';
 const entry = 'bin/proof-solve.mjs';
 const noCheckpoint = () => {};
 
-export async function startSolveArchive({ out, bundle, target, guided, paired, live, cli, contract,
+export async function startSolveArchive({ out, bundle, target, guided, paired, ruleProfile, live, cli, contract,
   checkpoint = noCheckpoint }) {
   if (live && !cli) throw new Error('A live solve archive requires --codex-js');
   const source = Buffer.from(JSON.stringify({ bundle, target }, null, 2) + '\n');
   const cli_sha256 = cli ? hashBytes(await readFile(cli)) : null;
   const export_label = `moonmm-solve-${hashBytes(source).slice(0, 24)}`;
   await publishPairedRun(root, out, source, { kind, schema_version: 1, export_label,
-    transport: live ? 'model' : 'offline', guided: Boolean(guided), paired: paired || false, contract, cli_sha256 }, checkpoint);
+    transport: live ? 'model' : 'offline', guided: Boolean(guided), paired: paired || false,
+    ...(ruleProfile ? { rule_profile: ruleProfile } : {}), contract, cli_sha256 }, checkpoint);
 }
 
 export async function openSolveArchive(source, { cli } = {}) {
   const { launch, cohort } = await readArchivedSource(source, kind, entry);
   if (cli && hashBytes(await readFile(cli)) !== launch.cli_sha256) throw new Error('Changed archived model CLI');
   const { bundle, target } = JSON.parse(cohort);
-  return { launch, bundle, target, guided: launch.guided, paired: launch.paired, exportLabel: launch.export_label };
+  return {
+    launch, bundle, target, guided: launch.guided, paired: launch.paired,
+    ...(launch.rule_profile ? { ruleProfile: launch.rule_profile } : {}),
+    exportLabel: launch.export_label,
+  };
 }
 
 export async function runArchivedSolve(source, { out = source, rejudge = false, cli,
