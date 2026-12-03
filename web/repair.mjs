@@ -300,7 +300,8 @@ export function renderRepair(repair, disabled, history, actions = {}) {
   attempts.replaceChildren();
   for (const [index, attempt] of repair.attempts.entries()) {
     const selected = index === repair.selected_candidate;
-    const li = add(attempts, 'li', '');
+    const li = add(attempts, 'li', '', selected ? 'selected' : '');
+    li.dataset.status = attempt.status;
     const path = paired ? ` · 路径 ${attempt.path_id}` : '';
     const number = history?.recovery ? history.recovery.kept_index + 1 : index + 1;
     add(li, 'strong', `候选 ${number}${path} · ${baseName[attempt.base]} · ${attemptName[attempt.status]}${selected ? ' · 已选中' : ''}`);

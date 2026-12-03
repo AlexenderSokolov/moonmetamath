@@ -8,7 +8,7 @@ import { cWasmAssetPaths, cWasmDirectory, cWasmManifest, cWasmPayloads, checkCWa
 export { digest };
 
 export const webAssets = [
-  'web/index.html', 'web/app.mjs', 'web/views.mjs', 'web/worker.mjs', 'web/worker-client.mjs', 'web/notebook.mjs', 'web/style.css',
+  'web/index.html', 'web/favicon.svg', 'web/app.mjs', 'web/views.mjs', 'web/worker.mjs', 'web/worker-client.mjs', 'web/notebook.mjs', 'web/style.css',
   'dist/moonmetamath-core.mjs', 'web/theorems.mjs', 'web/repair.mjs', 'web/repair-candidates.mjs', 'web/c-check.mjs',
   'web/c-check-worker.mjs', 'web/c-verdict.mjs',
   'tests/fixtures/upstream/set-mm/demo0.mm', 'tests/fixtures/upstream/set-mm/miu.mm', 'tests/fixtures/upstream/set-mm/hol.mm',

@@ -132,12 +132,27 @@ export function renderProofView($, { target, mode, repair, view, events }, { onA
   $('stack').replaceChildren();
   if (!stack.length) {
     const empty = element('div', 'empty-state');
-    empty.append(element('span', '', '∅'), element('strong', '', '栈为空'), element('p', '', '应用假设或断言后，表达式会出现在这里。'));
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 36 36');
+    icon.setAttribute('width', '32');
+    icon.setAttribute('height', '32');
+    icon.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M7 13l11-5.5L29 13 18 18.5 7 13zm0 6.2l11 5.5 11-5.5M7 25.4l11 5.5 11-5.5');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.6');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    icon.append(path);
+    empty.append(icon, element('strong', '', '栈为空'), element('p', '', '应用假设或断言后，表达式会出现在这里。'));
     $('stack').append(empty);
   } else {
     stack.forEach((tokens, index) => {
-      const row = element('div', 'stack-row');
+      const isTop = index === stack.length - 1;
+      const row = element('div', isTop ? 'stack-row stack-top' : 'stack-row');
       row.append(element('span', 'index', String(index + 1).padStart(2, '0')), element('span', 'math', expression(tokens)));
+      if (isTop) row.append(element('span', 'stack-top-tag', '栈顶'));
       $('stack').append(row);
     });
     $('stack').append(element('div', 'stack-caption', '栈顶在下方 ↓'));
