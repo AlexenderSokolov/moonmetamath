@@ -1,12 +1,12 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
 import { coreClient, root } from './host.mjs';
 import { LIMITS } from './ai-policy.mjs';
 import { codexPolicy, DEFAULT_MODEL } from './ai-transport.mjs';
 import {
-  classifyModelReceipt, dispatchJournaledModel, modelStoppageGuard, normalizeOracleStatus,
+  classifyModelReceipt, dispatchJournaledModel, ensureImmutableRecord, modelStoppageGuard, normalizeOracleStatus,
+  requireSame, scheduleTrials,
 } from './experiment-common.mjs';
 import { fixedRuleProfiles, witnessContextRules } from './proof-solve.mjs';
 import { snapshot } from './repair-experiment.mjs';
@@ -68,10 +68,6 @@ function policyIdentity(policies) {
     [arm, { prompt: instructions, response_schema: responseSchema }]));
 }
 
-function requireSame(actual, expected, subject) {
-  if (!isDeepStrictEqual(actual, expected)) throw new Error(`Changed ${subject}`);
-}
-
 function readCohort(bytes) {
   const { schema_version, repeats = 3, tasks, study, witness_policy, rule_profile } = JSON.parse(bytes);
   if (schema_version !== 1 || !Number.isInteger(repeats) || repeats < 1 || repeats > 3 ||
@@ -99,6 +95,7 @@ function readCohort(bytes) {
       throw new Error('Invalid paired cohort theorem');
     }
     const main = bundle.sources.find(source => source.source_id === bundle.entry);
+    // Cohort sources are single-byte ASCII/Latin-1 snapshots; preserve 1:1 byte hashing before UTF-8 transcoding.
     if (!main || hashBytes(Buffer.from(main.text, 'latin1')) !== source_sha256) throw new Error(`Changed paired source ${id}`);
     const witness = task.witness;
     if (witnessStudy && (!witness || !labelsValid(witness.initial_labels, 960) || !labelsValid(witness.labels, 64) ||
@@ -111,15 +108,10 @@ function readCohort(bytes) {
 
 function schedule(tasks, repeats, study) {
   const orders = study === 'guided-qualification' ? [['baseline', 'guided'], ['guided', 'baseline']] : armOrders;
-  return Array.from({ length: repeats }, (_, i) => tasks.flatMap((task, offset) =>
-    orders[(i + offset) % orders.length].map(arm => ({ task_id: task.id, repeat: i + 1, arm })))).flat();
+  return scheduleTrials(tasks, repeats, orders);
 }
 
-async function reusedRecord(path, value, subject) {
-  const saved = await getRecord(path);
-  if (saved) requireSame(value, saved, subject);
-  else await putRecord(path, value);
-}
+const reusedRecord = ensureImmutableRecord;
 
 function decodeReply(raw, observation, validate) {
   return classifyModelReceipt(raw, value => validate(value, observation), {

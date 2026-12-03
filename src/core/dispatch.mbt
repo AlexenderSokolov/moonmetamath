@@ -39,300 +39,6 @@ fn next_wire_id(prefix : String) -> String {
 }
 
 ///|
-fn jstring(value : String) -> Json {
-  Json::string(value)
-}
-
-///|
-fn jnumber(value : Int32) -> Json {
-  Json::number(value.to_double())
-}
-
-///|
-fn jbool(value : Bool) -> Json {
-  Json::boolean(value)
-}
-
-///|
-fn jstrings(values : Array[String]) -> Json {
-  Json::array(values.map(jstring))
-}
-
-///|
-fn jobject(fields : Array[(String, Json)]) -> Json {
-  Json::object(Map(fields))
-}
-
-///|
-fn wire_error(code : String, message : String) -> MMError {
-  { code, message, source: "request", start: 0, end: 0, line: 1, column: 1, }
-}
-
-///|
-fn is_resource_limit(code : String) -> Bool {
-  code == "resource_limit" || code == "ResourceLimit"
-}
-
-///|
-fn diagnostic_json(err : MMError) -> Json {
-  jobject([
-    ("code", jstring(err.code)),
-    ("message", jstring(err.message)),
-    ("source", jstring(err.source)),
-    ("start", jnumber(err.start)),
-    ("end", jnumber(err.end)),
-    ("line", jnumber(err.line)),
-    ("column", jnumber(err.column)),
-  ])
-}
-
-///|
-fn wire_response(
-  op : String,
-  request_id : String,
-  data : Json,
-  outcome : Json,
-  diagnostics : Array[MMError],
-  ok : Bool,
-) -> Json {
-  jobject([
-    ("schema_version", jnumber(1)),
-    ("request_id", jstring(request_id)),
-    ("operation", jstring(op)),
-    ("status", jstring(if ok { "ok" } else { "error" })),
-    ("outcome", outcome),
-    ("data", data),
-    ("diagnostics", Json::array(diagnostics.map(diagnostic_json))),
-  ])
-}
-
-///|
-fn json_field(value : Json, key : String) -> Json? {
-  match value {
-    Object(obj) => obj.get(key)
-    _ => None
-  }
-}
-
-///|
-fn field_string(value : Json, key : String) -> Result[String, MMError] {
-  match json_field(value, key) {
-    Some(String(s)) => Ok(s)
-    _ => Err(wire_error("InputError", "Expected string field: " + key))
-  }
-}
-
-///|
-fn field_int(value : Json, key : String) -> Result[Int32, MMError] {
-  match json_field(value, key) {
-    Some(Number(n, ..)) if n >= 0.0 &&
-      n <= 2147483647.0 &&
-      n.to_int().to_double() == n => Ok(n.to_int())
-    _ =>
-      Err(
-        wire_error("InputError", "Expected nonnegative integer field: " + key),
-      )
-  }
-}
-
-///|
-fn opt_string(
-  value : Json,
-  key : String,
-  fallback : String,
-) -> Result[String, MMError] {
-  match json_field(value, key) {
-    None => Ok(fallback)
-    Some(_) => field_string(value, key)
-  }
-}
-
-///|
-fn opt_int(
-  value : Json,
-  key : String,
-  fallback : Int32,
-) -> Result[Int32, MMError] {
-  match json_field(value, key) {
-    None => Ok(fallback)
-    Some(_) => field_int(value, key)
-  }
-}
-
-///|
-fn opt_bool(
-  value : Json,
-  key : String,
-  fallback : Bool,
-) -> Result[Bool, MMError] {
-  match json_field(value, key) {
-    None => Ok(fallback)
-    Some(True) => Ok(true)
-    Some(False) => Ok(false)
-    Some(_) => Err(wire_error("InputError", key + " must be a boolean"))
-  }
-}
-
-///|
-fn limits_from_json(value : Json) -> Result[Limits, MMError] {
-  let defaults = default_limits()
-  let obj = match value {
-    Object(o) => o
-    _ => return Err(wire_error("InputError", "limits must be an object"))
-  }
-  let known = [
-    "max_file_bytes", "max_total_bytes", "max_include_depth", "max_tokens", "max_operations",
-    "max_stack_items", "max_expression_tokens",
-  ]
-  for key, _ in obj {
-    if !known.contains(key) {
-      return Err(wire_error("InputError", "Unknown limit: " + key))
-    }
-  }
-  let numbers = [
-    defaults.max_file_bytes,
-    defaults.max_total_bytes,
-    defaults.max_include_depth,
-    defaults.max_tokens,
-    defaults.max_operations,
-    defaults.max_stack_items,
-    defaults.max_expression_tokens,
-  ]
-  for i = 0; i < known.length(); i = i + 1 {
-    if obj.contains(known[i]) {
-      match field_int(value, known[i]) {
-        Ok(n) => numbers[i] = n
-        Err(e) => return Err(e)
-      }
-    }
-  }
-  Ok({
-    max_file_bytes: numbers[0],
-    max_total_bytes: numbers[1],
-    max_include_depth: numbers[2],
-    max_tokens: numbers[3],
-    max_operations: numbers[4],
-    max_stack_items: numbers[5],
-    max_expression_tokens: numbers[6],
-  })
-}
-
-///|
-fn report_json(report : MMReport) -> Json {
-  jobject([
-    ("complete", jbool(report.complete)),
-    ("declaration_count", jnumber(report.declaration_count)),
-    ("proof_count", jnumber(report.proof_count)),
-    ("verified_count", jnumber(report.verified_count)),
-    ("invalid_count", jnumber(report.invalid_count)),
-    ("incomplete_count", jnumber(report.incomplete_count)),
-    ("not_checked_count", jnumber(report.not_checked_count)),
-  ])
-}
-
-///|
-fn goal_report_json(report : MMReport) -> Json {
-  match report_json(report) {
-    Object(fields) => {
-      fields["outcome"] = jstring(report.outcome)
-      fields["diagnostics"] = Json::array(
-        report.diagnostics.map(diagnostic_json),
-      )
-      Json::object(fields)
-    }
-    _ => abort("report_json must return an object")
-  }
-}
-
-///|
-fn theorem_summary_json(decl : MMDecl) -> Json {
-  jobject([
-    ("label", jstring(decl.label)),
-    ("decl_id", jnumber(decl.order)),
-    ("status", jstring(decl.status)),
-    ("goal", jstrings(decl.expression)),
-  ])
-}
-
-///|
-fn event_json(event : MMStepEvent) -> Json {
-  jobject([
-    ("label", jstring(event.label)),
-    ("hypotheses", jstrings(event.hypotheses)),
-    (
-      "substitutions",
-      Json::array(
-        event.substitutions.map(pair => {
-          jobject([
-            ("variable", jstring(pair.0)),
-            ("expression", jstrings(pair.1)),
-          ])
-        }),
-      ),
-    ),
-    ("popped", jnumber(event.popped)),
-    ("pushed", jnumber(event.pushed)),
-    ("result", jstrings(event.result)),
-  ])
-}
-
-///|
-fn view_json(session : MMSession) -> Json {
-  session_view_json(inspect_session(session))
-}
-
-///|
-fn session_view_json(v : MMSessionView) -> Json {
-  jobject([
-    ("target_label", jstring(v.target_label)),
-    ("goal", jstrings(v.goal)),
-    ("state", jstring(v.state)),
-    ("mode", jstring(v.mode)),
-    (
-      "active_hypotheses",
-      Json::array(
-        v.active_hypotheses.map(pair => {
-          jobject([("label", jstring(pair.0)), ("expression", jstrings(pair.1))])
-        }),
-      ),
-    ),
-    ("successful_step_count", jnumber(v.successful_step_count)),
-    ("stack", Json::array(v.stack.map(jstrings))),
-  ])
-}
-
-///|
-fn rule_json(rule : MMRule) -> Json {
-  jobject([
-    ("label", jstring(rule.label)),
-    ("kind", jstring(rule.kind)),
-    ("conclusion", jstrings(rule.conclusion)),
-    (
-      "mandatory_hypotheses",
-      Json::array(
-        rule.mandatory_hypotheses.map(h => {
-          jobject([
-            ("label", jstring(h.label)),
-            ("kind", jstring(h.kind)),
-            ("expression", jstrings(h.expression)),
-          ])
-        }),
-      ),
-    ),
-    ("disjoint", Json::array(rule.disjoint.map(p => jstrings([p.0, p.1])))),
-  ])
-}
-
-///|
-fn rules_json(page : MMRulePage) -> Json {
-  jobject([
-    ("rules", Json::array(page.rules.map(rule_json))),
-    ("total", jnumber(page.total)),
-    ("offset", jnumber(page.offset)),
-  ])
-}
-
-///|
 fn exact_rules_json(
   db : MMDatabase,
   target : String,
@@ -347,7 +53,7 @@ fn exact_rules_json(
   let oversized : Array[String] = []
   let rules : Array[Json] = []
   if labels.is_empty() {
-    let mut bytes = 48 * 1024 - 2
+    let mut bytes = WIRE_MAX_EXACT_BYTES - 2
     for label in resolved.target_hypotheses {
       let size = jstring(label).stringify().length() + 1
       if size <= bytes {
@@ -358,7 +64,7 @@ fn exact_rules_json(
   } else {
     mandatory.append(resolved.mandatory)
   }
-  let mut remaining = 48 * 1024 - 2
+  let mut remaining = WIRE_MAX_EXACT_BYTES - 2
   for entry in resolved.entries {
     let (label, rule) = entry
     match rule {
@@ -391,7 +97,7 @@ fn dispatch_load(
   req : Json,
   limits : Limits,
 ) -> Result[(Json, Json, Array[MMError]), MMError] {
-  if engine.databases.length() >= 16 {
+  if engine.databases.length() >= WIRE_MAX_DATABASE_HANDLES {
     return Err(
       wire_error(
         "ResourceLimit", "Database handle limit reached; reset context",
@@ -447,6 +153,208 @@ fn dispatch_load(
 }
 
 ///|
+fn export_result_json(result : MMExport) -> Json {
+  jobject([
+    ("text", jstring(result.text)),
+    ("new_label", jstring(result.new_label)),
+    ("source_ids", jstrings(result.source_ids)),
+  ])
+}
+
+///|
+fn dispatch_unload_database(
+  engine : Engine,
+  id : String,
+) -> Result[(Json, Json, Array[MMError]), MMError] {
+  for _, (owner, _) in engine.sessions {
+    if owner == id {
+      return Err(
+        wire_error(
+          "DatabaseInUse", "Close all sessions before unloading their database",
+        ),
+      )
+    }
+  }
+  for _, (owner, _) in engine.repairs {
+    if owner == id {
+      return Err(
+        wire_error(
+          "DatabaseInUse", "Close all sessions before unloading their database",
+        ),
+      )
+    }
+  }
+  engine.databases.remove(id)
+  Ok((Json::null(), Json::null(), []))
+}
+
+///|
+fn dispatch_create_goal(
+  engine : Engine,
+  db : MMDatabase,
+  req : Json,
+  limits : Limits,
+) -> Result[(Json, Json, Array[MMError]), MMError] {
+  let include_report = match opt_bool(req, "include_report", false) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  if engine.databases.length() >= WIRE_MAX_DATABASE_HANDLES {
+    return Err(
+      wire_error(
+        "ResourceLimit", "Database handle limit reached; reset context",
+      ),
+    )
+  }
+  let context = match field_string(req, "context_label") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let label = match field_string(req, "new_label") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let goal : Array[String] = []
+  match json_field(req, "goal") {
+    Some(Array(tokens)) =>
+      for token in tokens {
+        match token {
+          String(s) => goal.push(s)
+          _ =>
+            return Err(
+              wire_error("InputError", "goal must be an array of strings"),
+            )
+        }
+      }
+    _ =>
+      return Err(wire_error("InputError", "goal must be an array of strings"))
+  }
+  let (created, report) = match
+    create_goal_with_report(db, context, label, goal, limits) {
+    Ok(c) => c
+    Err(e) => return Err(e)
+  }
+  let created_id = next_wire_id("db-")
+  engine.databases[created_id] = created.database
+  let fields = [
+    ("database_id", jstring(created_id)),
+    ("target_label", jstring(created.target_label)),
+    ("entry", jstring(created.entry)),
+    (
+      "sources",
+      Json::array(
+        created.sources.map(p => {
+          jobject([("source_id", jstring(p.0)), ("text", jstring(p.1))])
+        }),
+      ),
+    ),
+    ("goal", jstrings(created.goal)),
+    (
+      "active_hypotheses",
+      Json::array(
+        created.active_hypotheses.map(p => {
+          jobject([("label", jstring(p.0)), ("expression", jstrings(p.1))])
+        }),
+      ),
+    ),
+    ("disjoint", Json::array(created.disjoint.map(p => jstrings([p.0, p.1])))),
+  ]
+  if include_report {
+    fields.push(("report", goal_report_json(report)))
+  }
+  Ok((jobject(fields), Json::null(), []))
+}
+
+///|
+fn dispatch_theorems(
+  db : MMDatabase,
+  req : Json,
+) -> Result[(Json, Json, Array[MMError]), MMError] {
+  let query = match opt_string(req, "query", "") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let offset = match opt_int(req, "offset", 0) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let limit = match opt_int(req, "limit", 20) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  if limit > 100 {
+    return Err(wire_error("InputError", "Theorem limit must be 0..100"))
+  }
+  let theorems : Array[Json] = []
+  let mut total = 0
+  if query.is_empty() {
+    total = db.theorem_indices.length()
+    if offset < total {
+      let count = if limit < total - offset { limit } else { total - offset }
+      for index = 0; index < count; index = index + 1 {
+        let decl = db.statements[db.theorem_indices[offset + index]]
+        theorems.push(theorem_summary_json(decl))
+      }
+    }
+  } else {
+    for index in db.theorem_indices {
+      let decl = db.statements[index]
+      if !decl.label.contains(query) &&
+        !decl.expression.join(" ").contains(query) {
+        continue
+      }
+      if total >= offset && theorems.length() < limit {
+        theorems.push(theorem_summary_json(decl))
+      }
+      total = total + 1
+    }
+  }
+  Ok(
+    (
+      jobject([
+        ("theorems", Json::array(theorems)),
+        ("total", jnumber(total)),
+        ("offset", jnumber(offset)),
+      ]),
+      Json::null(),
+      [],
+    ),
+  )
+}
+
+///|
+fn dispatch_rules(
+  db : MMDatabase,
+  req : Json,
+) -> Result[(Json, Json, Array[MMError]), MMError] {
+  let target = match field_string(req, "target_label") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let query = match opt_string(req, "query", "") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let typecode = match opt_string(req, "typecode", "") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let offset = match opt_int(req, "offset", 0) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let limit = match opt_int(req, "limit", 20) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let page = match search_rules(db, target, query, typecode, offset, limit) {
+    Ok(p) => p
+    Err(e) => return Err(e)
+  }
+  Ok((rules_json(page), Json::null(), []))
+}
+
+///|
 fn dispatch_database_op(
   engine : Engine,
   req : Json,
@@ -464,254 +372,93 @@ fn dispatch_database_op(
         wire_error("UnknownDatabase", "Unknown or expired database handle"),
       )
   }
-  if op == "unload_database" {
-    for _, (owner, _) in engine.sessions {
-      if owner == id {
-        return Err(
-          wire_error(
-            "DatabaseInUse", "Close all sessions before unloading their database",
-          ),
-        )
+  match op {
+    "unload_database" => dispatch_unload_database(engine, id)
+    "rules_exact" => {
+      let target = match field_string(req, "target_label") {
+        Ok(value) => value
+        Err(error) => return Err(error)
       }
-    }
-    for _, (owner, _) in engine.repairs {
-      if owner == id {
-        return Err(
-          wire_error(
-            "DatabaseInUse", "Close all sessions before unloading their database",
-          ),
-        )
+      let labels = match
+        repair_labels(
+          json_field(req, "labels").unwrap_or(Json::null()),
+          WIRE_MAX_EXACT_LABELS,
+        ) {
+        Ok(value) => value
+        Err(error) => return Err(error)
       }
+      exact_rules_json(db, target, labels).map(value => {
+        (value, Json::null(), [])
+      })
     }
-    engine.databases.remove(id)
-    return Ok((Json::null(), Json::null(), []))
-  }
-  if op == "rules_exact" {
-    let target = match field_string(req, "target_label") {
-      Ok(value) => value
-      Err(error) => return Err(error)
+    "rules" => dispatch_rules(db, req)
+    "create_goal" => dispatch_create_goal(engine, db, req, limits)
+    "verify" => {
+      let report = verify_database(db, limits)
+      Ok((report_json(report), jstring(report.outcome), report.diagnostics))
     }
-    let labels = match
-      repair_labels(json_field(req, "labels").unwrap_or(Json::null()), 32) {
-      Ok(value) => value
-      Err(error) => return Err(error)
-    }
-    return exact_rules_json(db, target, labels).map(value => {
-      (value, Json::null(), [])
-    })
-  }
-  if op == "rules" {
-    let target = match field_string(req, "target_label") {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let query = match opt_string(req, "query", "") {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let typecode = match opt_string(req, "typecode", "") {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let offset = match opt_int(req, "offset", 0) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let limit = match opt_int(req, "limit", 20) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let page = match search_rules(db, target, query, typecode, offset, limit) {
-      Ok(p) => p
-      Err(e) => return Err(e)
-    }
-    return Ok((rules_json(page), Json::null(), []))
-  }
-  if op == "create_goal" {
-    let include_report = match opt_bool(req, "include_report", false) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    if engine.databases.length() >= 16 {
-      return Err(
-        wire_error(
-          "ResourceLimit", "Database handle limit reached; reset context",
-        ),
-      )
-    }
-    let context = match field_string(req, "context_label") {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let label = match field_string(req, "new_label") {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let goal : Array[String] = []
-    match json_field(req, "goal") {
-      Some(Array(tokens)) =>
-        for token in tokens {
-          match token {
-            String(s) => goal.push(s)
-            _ =>
-              return Err(
-                wire_error("InputError", "goal must be an array of strings"),
-              )
-          }
-        }
-      _ =>
-        return Err(wire_error("InputError", "goal must be an array of strings"))
-    }
-    let (created, report) = match
-      create_goal_with_report(db, context, label, goal, limits) {
-      Ok(c) => c
-      Err(e) => return Err(e)
-    }
-    let created_id = next_wire_id("db-")
-    engine.databases[created_id] = created.database
-    let fields = [
-      ("database_id", jstring(created_id)),
-      ("target_label", jstring(created.target_label)),
-      ("entry", jstring(created.entry)),
-      (
-        "sources",
-        Json::array(
-          created.sources.map(p => {
-            jobject([("source_id", jstring(p.0)), ("text", jstring(p.1))])
-          }),
-        ),
-      ),
-      ("goal", jstrings(created.goal)),
-      (
-        "active_hypotheses",
-        Json::array(
-          created.active_hypotheses.map(p => {
-            jobject([("label", jstring(p.0)), ("expression", jstrings(p.1))])
-          }),
-        ),
-      ),
-      ("disjoint", Json::array(created.disjoint.map(p => jstrings([p.0, p.1])))),
-    ]
-    if include_report {
-      fields.push(("report", goal_report_json(report)))
-    }
-    return Ok((jobject(fields), Json::null(), []))
-  }
-  if op == "verify" {
-    let report = verify_database(db, limits)
-    return Ok(
-      (report_json(report), jstring(report.outcome), report.diagnostics),
-    )
-  }
-  if op == "theorems" {
-    let query = match opt_string(req, "query", "") {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let offset = match opt_int(req, "offset", 0) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let limit = match opt_int(req, "limit", 20) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    if limit > 100 {
-      return Err(wire_error("InputError", "Theorem limit must be 0..100"))
-    }
-    let theorems : Array[Json] = []
-    let mut total = 0
-    if query.is_empty() {
-      total = db.theorem_indices.length()
-      if offset < total {
-        let count = if limit < total - offset { limit } else { total - offset }
-        for index = 0; index < count; index = index + 1 {
-          let decl = db.statements[db.theorem_indices[offset + index]]
-          theorems.push(theorem_summary_json(decl))
-        }
-      }
-    } else {
+    "theorems" => dispatch_theorems(db, req)
+    "list" => {
+      let theorems : Array[Json] = []
       for index in db.theorem_indices {
         let decl = db.statements[index]
-        if !decl.label.contains(query) &&
-          !decl.expression.join(" ").contains(query) {
-          continue
-        }
-        if total >= offset && theorems.length() < limit {
-          theorems.push(theorem_summary_json(decl))
-        }
-        total = total + 1
+        theorems.push(
+          jobject([
+            ("label", jstring(decl.label)),
+            ("decl_id", jnumber(decl.order)),
+            ("status", jstring(decl.status)),
+            ("goal", jstrings(decl.expression)),
+            ("proof", jstrings(decl.proof)),
+          ]),
+        )
       }
+      Ok((jobject([("theorems", Json::array(theorems))]), Json::null(), []))
     }
-    return Ok(
-      (
-        jobject([
-          ("theorems", Json::array(theorems)),
-          ("total", jnumber(total)),
-          ("offset", jnumber(offset)),
-        ]),
-        Json::null(),
-        [],
-      ),
-    )
-  }
-  if op == "list" {
-    let theorems : Array[Json] = []
-    for index in db.theorem_indices {
-      let decl = db.statements[index]
-      theorems.push(
-        jobject([
-          ("label", jstring(decl.label)),
-          ("decl_id", jnumber(decl.order)),
-          ("status", jstring(decl.status)),
-          ("goal", jstrings(decl.expression)),
-          ("proof", jstrings(decl.proof)),
-        ]),
+    _ => {
+      let target = match field_string(req, "target_label") {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      if op == "replay" {
+        let session = match replay_proof(db, target, limits) {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        return Ok(
+          (
+            jobject([
+              ("view", view_json(session)),
+              ("events", Json::array(session.events.map(event_json))),
+              ("mode", jstring("replay")),
+            ]),
+            jstring("valid"),
+            [],
+          ),
+        )
+      }
+      if engine.sessions.length() + engine.repairs.length() >=
+        WIRE_MAX_SESSION_HANDLES {
+        return Err(
+          wire_error(
+            "ResourceLimit", "Session handle limit reached; reset context",
+          ),
+        )
+      }
+      let session = match start_proof(db, target, limits) {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let sid = next_wire_id("session-")
+      engine.sessions[sid] = (id, session)
+      Ok(
+        (
+          jobject([("session_id", jstring(sid)), ("view", view_json(session))]),
+          Json::null(),
+          [],
+        ),
       )
     }
-    return Ok(
-      (jobject([("theorems", Json::array(theorems))]), Json::null(), []),
-    )
   }
-  let target = match field_string(req, "target_label") {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  if op == "replay" {
-    let session = match replay_proof(db, target, limits) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    return Ok(
-      (
-        jobject([
-          ("view", view_json(session)),
-          ("events", Json::array(session.events.map(event_json))),
-          ("mode", jstring("replay")),
-        ]),
-        jstring("valid"),
-        [],
-      ),
-    )
-  }
-  if engine.sessions.length() + engine.repairs.length() >= 64 {
-    return Err(
-      wire_error("ResourceLimit", "Session handle limit reached; reset context"),
-    )
-  }
-  let session = match start_proof(db, target, limits) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  let sid = next_wire_id("session-")
-  engine.sessions[sid] = (id, session)
-  Ok(
-    (
-      jobject([("session_id", jstring(sid)), ("view", view_json(session))]),
-      Json::null(),
-      [],
-    ),
-  )
 }
 
 ///|
@@ -795,19 +542,74 @@ fn dispatch_session_op(
       Ok(v) => v
       Err(e) => return Err(e)
     }
-    return Ok(
-      (
-        jobject([
-          ("text", jstring(result.text)),
-          ("new_label", jstring(result.new_label)),
-          ("source_ids", jstrings(result.source_ids)),
-        ]),
-        jstring("valid"),
-        [],
-      ),
-    )
+    return Ok((export_result_json(result), jstring("valid"), []))
   }
   Ok((jobject([("view", view_json(session))]), Json::null(), []))
+}
+
+///|
+priv enum DispatchRoute {
+  ResetOp
+  LoadOp
+  DatabaseOp
+  SessionOp
+  RepairOp
+}
+
+///|
+fn operation_spec(op : String) -> (DispatchRoute, Array[String])? {
+  match op {
+    "reset" => Some((ResetOp, []))
+    "load" => Some((LoadOp, ["entry", "sources", "limits"]))
+    "verify" | "list" => Some((DatabaseOp, ["database_id", "limits"]))
+    "theorems" =>
+      Some((DatabaseOp, ["database_id", "query", "offset", "limit"]))
+    "unload_database" => Some((DatabaseOp, ["database_id"]))
+    "start" | "replay" =>
+      Some((DatabaseOp, ["database_id", "target_label", "limits"]))
+    "rules" =>
+      Some(
+        (
+          DatabaseOp,
+          [
+            "database_id", "target_label", "query", "typecode", "offset", "limit",
+          ],
+        ),
+      )
+    "rules_exact" =>
+      Some((DatabaseOp, ["database_id", "target_label", "labels"]))
+    "create_goal" =>
+      Some(
+        (
+          DatabaseOp,
+          [
+            "database_id", "context_label", "new_label", "goal", "limits", "include_report",
+          ],
+        ),
+      )
+    "apply_label" | "preview" => Some((SessionOp, ["session_id", "label"]))
+    "rewind" => Some((SessionOp, ["session_id", "successful_step_count"]))
+    "export" => Some((SessionOp, ["session_id", "new_label"]))
+    "inspect" | "finish" | "close_session" => Some((SessionOp, ["session_id"]))
+    "repair_start" =>
+      Some(
+        (
+          RepairOp,
+          [
+            "database_id", "target_label", "initial_labels", "limits", "mode", "selection",
+            "path_limit",
+          ],
+        ),
+      )
+    "repair_submit" =>
+      Some((RepairOp, ["repair_id", "expected_round", "base", "labels"]))
+    "repair_try" =>
+      Some((RepairOp, ["repair_id", "expected_round", "candidates"]))
+    "repair_export" => Some((RepairOp, ["repair_id", "new_label"]))
+    "repair_inspect" | "repair_close" | "goal_plan" =>
+      Some((RepairOp, ["repair_id"]))
+    _ => None
+  }
 }
 
 ///|
@@ -819,34 +621,9 @@ fn dispatch_request(
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let allowed = match op {
-    "load" => ["entry", "sources", "limits"]
-    "verify" | "list" => ["database_id", "limits"]
-    "theorems" => ["database_id", "query", "offset", "limit"]
-    "unload_database" => ["database_id"]
-    "start" | "replay" => ["database_id", "target_label", "limits"]
-    "rules" =>
-      ["database_id", "target_label", "query", "typecode", "offset", "limit"]
-    "rules_exact" => ["database_id", "target_label", "labels"]
-    "create_goal" =>
-      [
-        "database_id", "context_label", "new_label", "goal", "limits", "include_report",
-      ]
-    "apply_label" | "preview" => ["session_id", "label"]
-    "rewind" => ["session_id", "successful_step_count"]
-    "export" => ["session_id", "new_label"]
-    "repair_start" =>
-      [
-        "database_id", "target_label", "initial_labels", "limits", "mode", "selection",
-        "path_limit",
-      ]
-    "repair_submit" => ["repair_id", "expected_round", "base", "labels"]
-    "repair_try" => ["repair_id", "expected_round", "candidates"]
-    "repair_export" => ["repair_id", "new_label"]
-    "repair_inspect" | "repair_close" | "goal_plan" => ["repair_id"]
-    "inspect" | "finish" | "close_session" => ["session_id"]
-    "reset" => []
-    _ => return Err(wire_error("InputError", "Unknown operation: " + op))
+  let (route, allowed) = match operation_spec(op) {
+    Some(spec) => spec
+    None => return Err(wire_error("InputError", "Unknown operation: " + op))
   }
   let object = match req {
     Object(o) => o
@@ -868,25 +645,18 @@ fn dispatch_request(
         Err(e) => return Err(e)
       }
   }
-  if op == "reset" {
-    engine.databases.clear()
-    engine.sessions.clear()
-    engine.repairs.clear()
-    return Ok((Json::null(), Json::null(), []))
+  match route {
+    ResetOp => {
+      engine.databases.clear()
+      engine.sessions.clear()
+      engine.repairs.clear()
+      Ok((Json::null(), Json::null(), []))
+    }
+    RepairOp => dispatch_repair(engine, req, op, limits)
+    LoadOp => dispatch_load(engine, req, limits)
+    DatabaseOp => dispatch_database_op(engine, req, op, limits)
+    SessionOp => dispatch_session_op(engine, req, op)
   }
-  if op.has_prefix("repair_") || op == "goal_plan" {
-    return dispatch_repair(engine, req, op, limits)
-  }
-  if op == "load" {
-    return dispatch_load(engine, req, limits)
-  }
-  if [
-      "verify", "list", "theorems", "start", "replay", "rules", "rules_exact", "create_goal",
-      "unload_database",
-    ].contains(op) {
-    return dispatch_database_op(engine, req, op, limits)
-  }
-  dispatch_session_op(engine, req, op)
 }
 
 ///|

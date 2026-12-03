@@ -26,7 +26,7 @@ function copyFile(file) {
   mkdirSync(dirname(join(stage, file)), { recursive: true });
   copyFileSync(join(root, file), join(stage, file));
 }
-for (const directory of ['web', 'LICENSES', 'benchmarks', 'examples']) {
+for (const directory of ['web', 'LICENSES', 'benchmarks', 'examples', 'docs/assets']) {
   copy(join(root, directory), join(stage, directory));
 }
 for (const file of [

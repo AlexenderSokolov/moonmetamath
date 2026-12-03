@@ -124,14 +124,11 @@ fn repair_tokens_json(values : Array[String]) -> Json {
   let tokens : Array[String] = []
   let mut truncated = values.length() > WIRE_MAX_EXPRESSION_TOKENS
   for i in 0..<values.length().min(WIRE_MAX_EXPRESSION_TOKENS) {
-    let token = values[i]
-    if token.length() > WIRE_MAX_TOKEN_BYTES {
-      // The Metamath input alphabet is ASCII, so this is also a byte limit.
-      tokens.push(token[:WIRE_MAX_TOKEN_BYTES].to_owned())
+    let (clipped, token_truncated) = clip_wire_token(values[i])
+    if token_truncated {
       truncated = true
-    } else {
-      tokens.push(token)
     }
+    tokens.push(clipped)
   }
   jobject([
     ("tokens", jstrings(tokens)),
@@ -147,14 +144,10 @@ fn repair_mismatch_json(
   expected : Array[String],
   actual : Array[String],
 ) -> Json {
-  let hypothesis_label = if hypothesis.length() > WIRE_MAX_TOKEN_BYTES {
-    hypothesis[:WIRE_MAX_TOKEN_BYTES].to_owned()
-  } else {
-    hypothesis
-  }
+  let (hypothesis_label, hypothesis_truncated) = clip_wire_token(hypothesis)
   jobject([
     ("hypothesis", jstring(hypothesis_label)),
-    ("hypothesis_truncated", jbool(hypothesis.length() > WIRE_MAX_TOKEN_BYTES)),
+    ("hypothesis_truncated", jbool(hypothesis_truncated)),
     ("stack_index", jnumber(stack_index)),
     ("expected", repair_tokens_json(expected)),
     ("actual", repair_tokens_json(actual)),
@@ -187,15 +180,11 @@ fn repair_failure_json(failure : MMRepairFailure?) -> Json {
     None => Json::null()
     Some(ReplayDiagnostic(err)) => diagnostic_json(err)
     Some(StepFailure(code, label, index, successful_step_count, witness)) => {
-      let rule = if label.length() > 256 {
-        label[:256].to_owned()
-      } else {
-        label
-      }
+      let (rule, rule_truncated) = clip_wire_token(label)
       jobject([
         ("code", jstring(code)),
         ("rule", jstring(rule)),
-        ("rule_truncated", jbool(label.length() > 256)),
+        ("rule_truncated", jbool(rule_truncated)),
         ("action_index", jnumber(index)),
         ("successful_step_count", jnumber(successful_step_count)),
         ("witness", repair_witness_json(witness)),
@@ -390,6 +379,84 @@ fn repair_paired_fields(
 }
 
 ///|
+fn dispatch_repair_start(
+  engine : Engine,
+  req : Json,
+  limits : Limits,
+) -> Result[(Json, Json, Array[MMError]), MMError] {
+  if engine.sessions.length() + engine.repairs.length() >=
+    WIRE_MAX_SESSION_HANDLES {
+    return Err(
+      wire_error("ResourceLimit", "Session handle limit reached; reset context"),
+    )
+  }
+  let owner = match field_string(req, "database_id") {
+    Ok(id) => id
+    Err(e) => return Err(e)
+  }
+  let db = match engine.databases.get(owner) {
+    Some(db) => db
+    None =>
+      return Err(
+        wire_error("UnknownDatabase", "Unknown or expired database handle"),
+      )
+  }
+  let target = match field_string(req, "target_label") {
+    Ok(label) => label
+    Err(e) => return Err(e)
+  }
+  let prefix = match json_field(req, "initial_labels") {
+    None => []
+    Some(value) =>
+      match repair_labels(value, repair_work_limit) {
+        Ok(labels) => labels
+        Err(e) => return Err(e)
+      }
+  }
+  let mode_config = match json_field(req, "mode") {
+    None => LinearMode
+    Some(String("search")) => SearchMode
+    Some(String("paired_search")) => {
+      let selection = match field_string(req, "selection") {
+        Ok(value) if value == "progress" || value == "evidence" => value
+        _ =>
+          return Err(
+            wire_error("InputError", "Expected progress or evidence selection"),
+          )
+      }
+      let path_limit = match field_int(req, "path_limit") {
+        Ok(value) if value == 1 || value == 2 => value
+        _ =>
+          return Err(
+            wire_error("InputError", "Expected a path limit of 1 or 2"),
+          )
+      }
+      PairedMode(selection, path_limit)
+    }
+    _ =>
+      return Err(
+        wire_error("InputError", "Expected search or paired_search repair mode"),
+      )
+  }
+  if !(mode_config is PairedMode(_, _)) &&
+    (
+      json_field(req, "selection") is Some(_) ||
+      json_field(req, "path_limit") is Some(_)
+    ) {
+    return Err(
+      wire_error("InputError", "Selection and path limit require paired_search"),
+    )
+  }
+  let repair = match start_repair(db, target, limits, prefix, mode_config) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let id = next_wire_id("repair-")
+  engine.repairs[id] = (owner, repair)
+  Ok((repair_view_json(id, repair), Json::null(), []))
+}
+
+///|
 fn dispatch_repair(
   engine : Engine,
   req : Json,
@@ -397,84 +464,7 @@ fn dispatch_repair(
   limits : Limits,
 ) -> Result[(Json, Json, Array[MMError]), MMError] {
   if op == "repair_start" {
-    if engine.sessions.length() + engine.repairs.length() >=
-      WIRE_MAX_SESSION_HANDLES {
-      return Err(
-        wire_error(
-          "ResourceLimit", "Session handle limit reached; reset context",
-        ),
-      )
-    }
-    let owner = match field_string(req, "database_id") {
-      Ok(id) => id
-      Err(e) => return Err(e)
-    }
-    let db = match engine.databases.get(owner) {
-      Some(db) => db
-      None =>
-        return Err(
-          wire_error("UnknownDatabase", "Unknown or expired database handle"),
-        )
-    }
-    let target = match field_string(req, "target_label") {
-      Ok(label) => label
-      Err(e) => return Err(e)
-    }
-    let prefix = match json_field(req, "initial_labels") {
-      None => []
-      Some(value) =>
-        match repair_labels(value, repair_work_limit) {
-          Ok(labels) => labels
-          Err(e) => return Err(e)
-        }
-    }
-    let mode_config = match json_field(req, "mode") {
-      None => LinearMode
-      Some(String("search")) => SearchMode
-      Some(String("paired_search")) => {
-        let selection = match field_string(req, "selection") {
-          Ok(value) if value == "progress" || value == "evidence" => value
-          _ =>
-            return Err(
-              wire_error(
-                "InputError", "Expected progress or evidence selection",
-              ),
-            )
-        }
-        let path_limit = match field_int(req, "path_limit") {
-          Ok(value) if value == 1 || value == 2 => value
-          _ =>
-            return Err(
-              wire_error("InputError", "Expected a path limit of 1 or 2"),
-            )
-        }
-        PairedMode(selection, path_limit)
-      }
-      _ =>
-        return Err(
-          wire_error(
-            "InputError", "Expected search or paired_search repair mode",
-          ),
-        )
-    }
-    if !(mode_config is PairedMode(_, _)) &&
-      (
-        json_field(req, "selection") is Some(_) ||
-        json_field(req, "path_limit") is Some(_)
-      ) {
-      return Err(
-        wire_error(
-          "InputError", "Selection and path limit require paired_search",
-        ),
-      )
-    }
-    let repair = match start_repair(db, target, limits, prefix, mode_config) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let id = next_wire_id("repair-")
-    engine.repairs[id] = (owner, repair)
-    return Ok((repair_view_json(id, repair), Json::null(), []))
+    return dispatch_repair_start(engine, req, limits)
   }
   let id = match field_string(req, "repair_id") {
     Ok(id) => id
@@ -487,84 +477,76 @@ fn dispatch_repair(
         wire_error("UnknownRepair", "Unknown or expired repair handle"),
       )
   }
-  if op == "goal_plan" {
-    if repair_state(repair) != "open" {
-      return Err(
-        wire_error(
-          "InvalidRepairRound", "Goal planning requires an open repair",
-        ),
-      )
+  match op {
+    "goal_plan" => {
+      if repair_state(repair) != "open" {
+        return Err(
+          wire_error(
+            "InvalidRepairRound", "Goal planning requires an open repair",
+          ),
+        )
+      }
+      Ok((goal_plan_json(repair), Json::null(), []))
     }
-    return Ok((goal_plan_json(repair), Json::null(), []))
+    "repair_close" => {
+      engine.repairs.remove(id)
+      Ok((Json::null(), Json::null(), []))
+    }
+    "repair_export" => {
+      let label = match field_string(req, "new_label") {
+        Ok(label) => label
+        Err(e) => return Err(e)
+      }
+      let exported = match export_normal_proof(repair.session, label) {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      Ok((export_result_json(exported), Json::null(), []))
+    }
+    "repair_submit" => {
+      let round = match field_int(req, "expected_round") {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let base = match field_string(req, "base") {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let labels = match
+        repair_labels(
+          json_field(req, "labels").unwrap_or(Json::null()),
+          repair_batch_limit,
+        ) {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      match submit_repair(repair, round, base, labels) {
+        Ok(_) => Ok((repair_view_json(id, repair), Json::null(), []))
+        Err(e) => Err(e)
+      }
+    }
+    "repair_try" => {
+      let round = match field_int(req, "expected_round") {
+        Ok(round) => round
+        Err(err) => return Err(err)
+      }
+      let candidates = match
+        repair_candidates(
+          json_field(req, "candidates").unwrap_or(Json::null()),
+          repair.mode is Paired(_),
+        ) {
+        Ok(candidates) => candidates
+        Err(err) => return Err(err)
+      }
+      let result = match repair.mode {
+        Paired(paired) => try_paired_repair(repair, paired, round, candidates)
+        _ => try_repair(repair, round, candidates)
+      }
+      match result {
+        Ok(_) => Ok((repair_view_json(id, repair), Json::null(), []))
+        Err(err) => Err(err)
+      }
+    }
+    _ => Ok((repair_view_json(id, repair), Json::null(), []))
   }
-  if op == "repair_close" {
-    engine.repairs.remove(id)
-    return Ok((Json::null(), Json::null(), []))
-  }
-  if op == "repair_export" {
-    let label = match field_string(req, "new_label") {
-      Ok(label) => label
-      Err(e) => return Err(e)
-    }
-    let exported = match export_normal_proof(repair.session, label) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    return Ok(
-      (
-        jobject([
-          ("text", jstring(exported.text)),
-          ("new_label", jstring(exported.new_label)),
-          ("source_ids", jstrings(exported.source_ids)),
-        ]),
-        Json::null(),
-        [],
-      ),
-    )
-  }
-  if op == "repair_submit" {
-    let round = match field_int(req, "expected_round") {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let base = match field_string(req, "base") {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let labels = match
-      repair_labels(
-        json_field(req, "labels").unwrap_or(Json::null()),
-        repair_batch_limit,
-      ) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    match submit_repair(repair, round, base, labels) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
-  }
-  if op == "repair_try" {
-    let round = match field_int(req, "expected_round") {
-      Ok(round) => round
-      Err(err) => return Err(err)
-    }
-    let candidates = match
-      repair_candidates(
-        json_field(req, "candidates").unwrap_or(Json::null()),
-        repair.mode is Paired(_),
-      ) {
-      Ok(candidates) => candidates
-      Err(err) => return Err(err)
-    }
-    let result = match repair.mode {
-      Paired(paired) => try_paired_repair(repair, paired, round, candidates)
-      _ => try_repair(repair, round, candidates)
-    }
-    match result {
-      Ok(_) => ()
-      Err(err) => return Err(err)
-    }
-  }
-  Ok((repair_view_json(id, repair), Json::null(), []))
 }

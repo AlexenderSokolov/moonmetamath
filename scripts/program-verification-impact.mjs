@@ -8,7 +8,7 @@ const shared = [
   'tests/host/program-verification-graph.test.mjs', 'scripts/build.mjs', 'scripts/common.mjs',
   'scripts/toolchain.mjs', 'docs/PROGRAM_VERIFICATION.md',
   'src/proof_budget/moon.pkg', 'src/proof_budget/append.mbt',
-  'bin/host.mjs', 'src/core/moon.pkg', 'src/core/types.mbt', 'src/core/dispatch.mbt',
+  'bin/host.mjs', 'src/core/moon.pkg', 'src/core/types.mbt', 'src/core/dispatch.mbt', 'src/core/dispatch_codec.mbt',
   'src/core/parser.mbt', 'src/core/environment.mbt', 'src/core/lexer.mbt', 'src/core/verifier.mbt',
   'src/core/session.mbt', 'src/core/proof_step.mbt', 'src/core/substitution.mbt', 'src/core/export.mbt',
 ];
@@ -55,7 +55,7 @@ export const programClaims = {
     core_test: 'tests/host/paired-search.test.mjs',
   },
   rule_resolution: {
-    inputs: ['src/core/dispatch.mbt', 'src/core/rules.mbt', 'src/core/session.mbt', 'src/core/verifier.mbt',
+    inputs: ['src/core/types.mbt', 'src/core/dispatch.mbt', 'src/core/dispatch_codec.mbt', 'src/core/rules.mbt', 'src/core/session.mbt', 'src/core/verifier.mbt',
       'src/core/repair_wire.mbt', 'bin/proof-solve.mjs', 'tests/host/rules-exact.test.mjs', 'tests/host/proof-solve.test.mjs'],
     callers: ['src/core/dispatch.mbt#exact_rules_json'],
     rely: 'The caller provides a trusted target prefix and at most 32 exact label queries.',
@@ -65,7 +65,8 @@ export const programClaims = {
     core_test: 'tests/host/proof-solve.test.mjs',
   },
   goal_planning: {
-    inputs: ['src/core/dispatch.mbt', 'src/core/goal_search.mbt', 'src/core/session.mbt', 'src/core/substitution.mbt',
+    inputs: ['src/core/types.mbt', 'src/core/dispatch.mbt', 'src/core/dispatch_codec.mbt', 'src/core/goal_search.mbt', 'src/core/goal_grammar.mbt', 'src/core/goal_match.mbt',
+      'src/core/session.mbt', 'src/core/substitution.mbt',
       'src/proof_budget/append.mbt', 'src/core/repair_wire.mbt', 'bin/proof-solve.mjs', 'scripts/oracle.mjs', 'web/c-verdict.mjs',
       'examples/program-verification/token-limit.mm', 'tests/host/goal-plan.test.mjs'],
     callers: ['src/core/goal_search.mbt#goal_plan_json'],
@@ -127,7 +128,7 @@ function callPaths(before, after) {
 export function affectedProgramClaims(before, after, { beforeGraph, afterGraph, analysisFailed = false } = {}) {
   const semantic = beforeGraph && afterGraph && !analysisFailed;
   const impacts = semantic ? callPaths(beforeGraph, afterGraph) : new Map();
-  const publicBoundary = new Set(['src/core/dispatch.mbt', 'src/core/repair_wire.mbt']);
+  const publicBoundary = new Set(['src/core/dispatch.mbt', 'src/core/dispatch_codec.mbt', 'src/core/repair_wire.mbt']);
   const changedByFile = file => before?.[file] !== after[file] &&
     (!semantic || publicBoundary.has(file) || !beforeGraph.outside_sha256[file] ||
       beforeGraph.outside_sha256[file] !== afterGraph.outside_sha256[file]);

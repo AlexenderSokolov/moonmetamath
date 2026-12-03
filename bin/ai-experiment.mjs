@@ -6,17 +6,13 @@ import { createHash } from 'node:crypto';
 import { coreClient } from './host.mjs';
 import { observe, validateResponse, LIMITS, POLICY_INSTRUCTIONS, isTokenCount, usageComplete } from './ai-policy.mjs';
 import { codexPolicy } from './ai-transport.mjs';
+import { callPolicyWithDeadline, requireCoreOk, USAGE_KEYS } from './experiment-common.mjs';
 import { verify } from '../scripts/oracle.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const reached = view => view.stack.length === 1 && equal(view.stack[0], view.goal);
-const checked = result => {
-  if (result.status === 'error') {
-    throw new Error(`Native operation ${result.operation} rejected: ${result.diagnostics?.[0]?.code ?? 'Unknown'}`);
-  }
-  return result;
-};
+const checked = requireCoreOk;
 
 export async function loadTasks() {
   const base = join(ROOT, 'examples', 'ai');
@@ -85,7 +81,7 @@ export async function runModelTask(task, policy, options = {}) {
   const limits = budgets(options);
   const started = Date.now();
   const calls = [];
-  const usage = { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0 };
+  const usage = Object.fromEntries(USAGE_KEYS.map(key => [key, 0]));
   let invalid_batches = 0;
   let invalid_actions = 0;
   let rejected_actions = 0;
@@ -99,22 +95,10 @@ export async function runModelTask(task, policy, options = {}) {
     const observation = task.observation(feedback);
     const record = { call: call + 1, observation };
     calls.push(record);
-    const controller = new AbortController();
-    let timer;
     const callStarted = Date.now();
     try {
       const timeoutMs = Math.min(limits.call_timeout_ms, remaining);
-      const result = await Promise.race([
-        Promise.resolve().then(() => policy(observation, { signal: controller.signal, timeout_ms: timeoutMs })),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => {
-            controller.abort();
-            const e = new Error('Model call deadline');
-            e.code = 'TIMEOUT';
-            reject(e);
-          }, timeoutMs);
-        }),
-      ]);
+      const result = await callPolicyWithDeadline(policy, observation, timeoutMs);
       record.response = result.response;
       record.usage = result.usage ?? null;
       record.usage_complete = usageComplete(result.usage);
@@ -169,7 +153,6 @@ export async function runModelTask(task, policy, options = {}) {
       status = error.code === 'TIMEOUT' ? 'timeout' : 'transport_error';
       break;
     } finally {
-      clearTimeout(timer);
       record.duration_ms = Date.now() - callStarted;
     }
   }

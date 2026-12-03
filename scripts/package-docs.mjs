@@ -15,8 +15,11 @@ export function checkPackageLinks(directory) {
   const checked = [];
   for (const document of packageDocs) {
     const text = readFileSync(resolve(root, document), 'utf8');
-    for (const match of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-      const href = match[1];
+    const refs = [
+      ...[...text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)].map(match => match[1]),
+      ...[...text.matchAll(/<(?:img|a)\b[^>]*?\b(?:src|href)="([^"]+)"/gi)].map(match => match[1]),
+    ];
+    for (const href of refs) {
       if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#')) continue;
       const target = resolve(dirname(resolve(root, document)), decodeURIComponent(href.split('#')[0]));
       if (!target.startsWith(root + sep) || !existsSync(target)) {

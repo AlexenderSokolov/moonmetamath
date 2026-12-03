@@ -1,15 +1,14 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { coreClient, root } from './host.mjs';
 import { loadTasks } from './ai-experiment.mjs';
 import { loadRepairTasks } from './repair-tasks.mjs';
 import { LIMITS, REPAIR_INSTRUCTIONS, REPAIR_RESPONSE_SCHEMA, observeRepair, validateRepairResponse, usageComplete, isTokenCount } from './ai-policy.mjs';
 import { codexPolicy, decodeModelReceipt, DEFAULT_MODEL } from './ai-transport.mjs';
-import { measureUsage, modelStoppageGuard, normalizeOracleStatus } from './experiment-common.mjs';
+import { callPolicyWithDeadline, measureUsage, modelStoppageGuard, normalizeOracleStatus, requireCoreOk, USAGE_KEYS } from './experiment-common.mjs';
 import { immutableOutput, importArchivedRuntime, publishPairedRejudge, publishPairedRun, readArchivedSource } from './paired-runtime.mjs';
-import { getRecord, readOptional, takeRun } from './repair-search-journal.mjs';
+import { getRecord, hashBytes, readOptional, takeRun } from './repair-search-journal.mjs';
 import { solveModelRound, writeSolveRecord } from './solve-archive.mjs';
 import { verify } from '../scripts/oracle.mjs';
 
@@ -23,17 +22,11 @@ export const candidateLabel = 'ai-repair-candidate';
 const originalActionsFile = 'examples/repair-original-actions.json';
 const archivedRepair = { kind: 'repair-factorial-archive', entry: 'bin/repair-experiment.mjs' };
 const noCheckpoint = () => {};
-const usageKeys = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 const writeJson = (file, value) => writeFile(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
-const sha256 = data => createHash('sha256').update(data).digest('hex');
+const sha256 = hashBytes;
 
-function requireCore(response) {
-  if (response.status !== 'ok') {
-    throw new Error(`Native ${response.operation} rejected: ${response.diagnostics?.[0]?.code ?? 'Unknown'}`);
-  }
-  return response.data;
-}
+const requireCore = response => requireCoreOk(response).data;
 
 export function snapshot(state) {
   const { repair_id, ...data } = state;
@@ -123,23 +116,11 @@ export async function openRepairTask(request, task, { search = false, paired, co
 
 async function callRepairPolicy(policy, observation) {
   const started = Date.now();
-  const controller = new AbortController();
-  let timer;
   try {
-    const response = await Promise.race([
-      Promise.resolve().then(() => policy(observation, { signal: controller.signal, timeout_ms: LIMITS.call_timeout_ms })),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          controller.abort();
-          reject(Object.assign(new Error('Model call deadline'), { code: 'TIMEOUT' }));
-        }, LIMITS.call_timeout_ms);
-      }),
-    ]);
+    const response = await callPolicyWithDeadline(policy, observation, LIMITS.call_timeout_ms);
     return { ...response, duration_ms: Date.now() - started };
   } catch (error) {
     return { error: String(error.message), timed_out: error.code === 'TIMEOUT', warnings: error.warnings ?? [], duration_ms: Date.now() - started };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -267,7 +248,7 @@ function taskIdentity(task) {
 
 function groupSummary(rows) {
   const status_counts = {};
-  const usage = Object.fromEntries(usageKeys.map(key => [key, 0]));
+  const usage = Object.fromEntries(USAGE_KEYS.map(key => [key, 0]));
   let recorded_model_calls = 0;
   let usage_complete = true;
   for (const row of rows) {
@@ -276,7 +257,7 @@ function groupSummary(rows) {
     if (row.policy && row.policy.provenance?.transport !== 'fixed-offline-actions') {
       recorded_model_calls++;
       usage_complete &&= usageComplete(row.policy.usage);
-      for (const key of usageKeys) if (isTokenCount(row.policy.usage?.[key])) usage[key] += row.policy.usage[key];
+      for (const key of USAGE_KEYS) if (isTokenCount(row.policy.usage?.[key])) usage[key] += row.policy.usage[key];
     }
   }
   return {

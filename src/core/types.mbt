@@ -120,16 +120,38 @@ pub extend MMToken with @debug.Debug::{to_repr}
 pub extend MMToken with Eq::{equal, not_equal}
 
 ///|
+const WIRE_MAX_DATABASE_HANDLES : Int32 = 16
+
+///|
+const WIRE_MAX_SESSION_HANDLES : Int32 = 64
+
+///|
 const WIRE_MAX_EXPRESSION_TOKENS : Int32 = 64
 
 ///|
 const WIRE_MAX_TOKEN_BYTES : Int32 = 256
 
 ///|
+const WIRE_MAX_EXACT_LABELS : Int32 = 32
+
+///|
 const WIRE_MAX_EXACT_BYTES : Int32 = 48 * 1024
 
 ///|
-const WIRE_MAX_SESSION_HANDLES : Int32 = 64
+const WIRE_MAX_STACK_PREVIEW_ITEMS : Int32 = 8
+
+///|
+const WIRE_MAX_STACK_SUMMARY_BYTES : Int32 = 16 * 1024
+
+///|
+fn clip_wire_token(token : String) -> (String, Bool) {
+  if token.length() > WIRE_MAX_TOKEN_BYTES {
+    // The Metamath input alphabet is ASCII, so this is also a byte limit.
+    (token[:WIRE_MAX_TOKEN_BYTES].to_owned(), true)
+  } else {
+    (token, false)
+  }
+}
 
 ///|
 fn valid_limits(limits : Limits) -> Bool {

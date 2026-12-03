@@ -17,22 +17,19 @@ priv struct RepairStackSummary {
 ///|
 fn summarize_repair_stack(session : MMSession) -> RepairStackSummary {
   let depth = session.stack.length()
-  let shown = depth.min(8)
+  let shown = depth.min(WIRE_MAX_STACK_PREVIEW_ITEMS)
   let entries : Array[RepairStackEntry] = []
   // Reserve space for summary fields and each entry's keys, delimiters, and count.
   // Tokens are printable ASCII, so the JSON string length is its byte size.
-  let mut bytes = 16 * 1024 - 128 - shown * 64
+  let mut bytes = WIRE_MAX_STACK_SUMMARY_BYTES - 128 - shown * 64
   for offset in 0..<shown {
     let expression = session.stack[depth - offset - 1]
     let tokens : Array[String] = []
-    let mut truncated = expression.length() > 64
-    for index in 0..<expression.length().min(64) {
-      let token = expression[index]
-      let clipped = if token.length() > 256 {
+    let mut truncated = expression.length() > WIRE_MAX_EXPRESSION_TOKENS
+    for index in 0..<expression.length().min(WIRE_MAX_EXPRESSION_TOKENS) {
+      let (clipped, token_truncated) = clip_wire_token(expression[index])
+      if token_truncated {
         truncated = true
-        token[:256].to_owned()
-      } else {
-        token
       }
       let cost = Json::string(clipped).stringify().length() + 1
       if cost > bytes {

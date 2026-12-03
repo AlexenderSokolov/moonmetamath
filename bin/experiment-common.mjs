@@ -2,11 +2,54 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { isTokenCount } from './ai-policy.mjs';
 import { decodeModelReceipt } from './ai-transport.mjs';
 import { getRecord, isAlive, putRecord } from './repair-search-journal.mjs';
 
-const usageKeys = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
+export const USAGE_KEYS = Object.freeze([
+  'input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens',
+]);
+
+export function requireSame(actual, expected, subject) {
+  if (!isDeepStrictEqual(actual, expected)) throw new Error(`Changed ${subject}`);
+}
+
+export function requireCoreOk(response) {
+  if (response.status !== 'ok') {
+    throw new Error(`Native ${response.operation} rejected: ${response.diagnostics?.[0]?.code ?? 'Unknown'}`);
+  }
+  return response;
+}
+
+export async function callPolicyWithDeadline(policy, observation, timeoutMs) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => policy(observation, { signal: controller.signal, timeout_ms: timeoutMs })),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(Object.assign(new Error('Model call deadline'), { code: 'TIMEOUT' }));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function scheduleTrials(tasks, repeats, armOrders) {
+  return Array.from({ length: repeats }, (_, index) => tasks.flatMap((task, offset) =>
+    armOrders[(index + offset) % armOrders.length].map(arm => ({ task_id: task.id, repeat: index + 1, arm })))).flat();
+}
+
+export async function ensureImmutableRecord(path, value, subject) {
+  const saved = await getRecord(path);
+  if (saved) requireSame(value, saved, subject);
+  else await putRecord(path, value);
+}
 
 export function measureUsage(raw) {
   let usage = null;
@@ -14,7 +57,7 @@ export function measureUsage(raw) {
     try {
       const event = JSON.parse(line);
       if (event?.type === 'turn.completed' && event.usage) usage = Object.fromEntries(
-        usageKeys.filter(key => isTokenCount(event.usage[key])).map(key => [key, event.usage[key]]),
+        USAGE_KEYS.filter(key => isTokenCount(event.usage[key])).map(key => [key, event.usage[key]]),
       );
     } catch {}
   }

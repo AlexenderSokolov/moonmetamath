@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="MoonMetamath">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#286d59"/>
+      <stop offset="100%" stop-color="#1b493b"/>
+    </linearGradient>
+    <linearGradient id="crescent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f3c778"/>
+      <stop offset="100%" stop-color="#cf8a3d"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="88" height="88" rx="22" fill="url(#bg)"/>
+  <rect x="4.75" y="4.75" width="86.5" height="86.5" rx="21.25" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.5"/>
+  <!-- Subtle crescent moon accent -->
+  <path d="M68.5 18.5a11.5 11.5 0 1 0 10.4 16.4 9.2 9.2 0 1 1-10.4-16.4z" fill="url(#crescent)"/>
+  <!-- Metamath therefore (∴) emblem -->
+  <circle cx="46" cy="37" r="7.2" fill="#fffefa"/>
+  <circle cx="31.5" cy="61.5" r="7.2" fill="#fffefa"/>
+  <circle cx="60.5" cy="61.5" r="7.2" fill="#fffefa"/>
+  <!-- Subtle proof stack bar -->
+  <rect x="26" y="75.5" width="40" height="3.2" rx="1.6" fill="#cde0c9" fill-opacity="0.55"/>
+</svg>

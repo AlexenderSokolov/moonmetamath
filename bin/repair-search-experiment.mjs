@@ -10,7 +10,8 @@ import {
 } from './ai-policy.mjs';
 import { codexPolicy, DEFAULT_MODEL } from './ai-transport.mjs';
 import {
-  classifyModelReceipt, dispatchJournaledModel, measureUsage, modelStoppageGuard,
+  classifyModelReceipt, dispatchJournaledModel, ensureImmutableRecord, measureUsage, modelStoppageGuard,
+  requireSame, scheduleTrials, USAGE_KEYS,
 } from './experiment-common.mjs';
 import { getRecord, hashBytes, hashJson, publish, putRecord, readOptional, takeRun } from './repair-search-journal.mjs';
 import { importArchivedRuntime, publishRunDirectory, stageRuntime } from './paired-runtime.mjs';
@@ -34,13 +35,8 @@ const armOrders = [
   ['candidates', 'combined', 'feedback', 'baseline'],
   ['combined', 'baseline', 'candidates', 'feedback'],
 ];
-const usageKeys = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
 const readJson = async file => JSON.parse(await readFile(file));
 const isTokens = list => Array.isArray(list) && list.every(token => typeof token === 'string');
-
-function requireSame(actual, expected, what) {
-  if (!isDeepStrictEqual(actual, expected)) throw new Error(`Changed ${what}`);
-}
 
 function validateCohort(cohort) {
   const repeats = cohort?.repeats ?? 3;
@@ -75,12 +71,7 @@ function validateCohort(cohort) {
   return { tasks: cohort.tasks, repeats };
 }
 
-function schedule(tasks, repeats) {
-  return Array.from({ length: repeats }, (_, index) => tasks.flatMap((task, offset) => {
-    const order = armOrders[(index + offset) % armOrders.length];
-    return order.map(arm => ({ task_id: task.id, repeat: index + 1, arm }));
-  })).flat();
-}
+const schedule = (tasks, repeats) => scheduleTrials(tasks, repeats, armOrders);
 
 async function identities(cli, replayModel) {
   const code = [
@@ -189,9 +180,7 @@ async function preflight(request, task, directory, identity) {
     const exported = await checkCandidate(opened, completion, directory, identity, undefined, () => {});
     if (exported.oracle.status !== 'valid') throw new Error(`C rejected frozen answer: ${task.id}`);
     const context = { ...witness, answer_sha256: exported.export_sha256 };
-    const saved = await getRecord(file);
-    if (saved) requireSame(context, saved, 'preflight context');
-    else await putRecord(file, context);
+    await ensureImmutableRecord(file, context, 'preflight context');
     return context;
   } finally {
     await opened.close();
@@ -366,9 +355,7 @@ async function runTrial({ request, task, trial, directory, archive, context, ide
       model_calls, model_ms, executor_calls: state.work_used, ...checked,
     };
     const file = join(directory, 'record.json');
-    const saved = await getRecord(file);
-    if (saved) requireSame(saved, record, 'search trial record');
-    else await putRecord(file, record);
+    await ensureImmutableRecord(file, record, 'search trial record');
     if (archive) {
       const previous = await getRecord(join(archive, 'record.json'));
       if (!previous) throw new Error('Missing archived trial record');
@@ -385,7 +372,7 @@ async function runTrial({ request, task, trial, directory, archive, context, ide
 
 function summarizeRows(rows) {
   const status_counts = {};
-  const tokens = Object.fromEntries(usageKeys.map(key => [key, { known_total: 0, reported: 0 }]));
+  const tokens = Object.fromEntries(USAGE_KEYS.map(key => [key, { known_total: 0, reported: 0 }]));
   let exact_usage_calls = 0;
   let model_dispatches = 0;
   let model_ms = 0;
@@ -403,7 +390,7 @@ function summarizeRows(rows) {
       elapsed_ms += step.elapsed_ms;
       if (isTokenCount(step.duration_ms)) reported_model_durations++;
       if (usageComplete(step.usage)) exact_usage_calls++;
-      for (const key of usageKeys) {
+      for (const key of USAGE_KEYS) {
         if (!isTokenCount(step.usage?.[key])) continue;
         tokens[key].known_total += step.usage[key];
         tokens[key].reported++;

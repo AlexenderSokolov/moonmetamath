@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 326" width="980" height="326" role="img" aria-label="MoonMetamath architecture">
+  <defs>
+    <linearGradient id="coreGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#256653"/>
+      <stop offset="100%" stop-color="#1a4a3c"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1.5L8.5 5L1 8.5z" fill="#6d7971"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1.5L8.5 5L1 8.5z" fill="#225d4c"/>
+    </marker>
+    <style>
+      .title { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; fill: #243832; }
+      .sub { font: 400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; fill: #5e6d64; }
+      .mono { font: 600 11px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #225d4c; }
+      .wtitle { font: 700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; fill: #fffefa; }
+      .whead { font: 700 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; fill: #fffefa; }
+      .wsub { font: 400 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; fill: #dcebd3; }
+      .eyebrow { font: 700 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #7f8d82; letter-spacing: 1.2px; }
+    </style>
+  </defs>
+
+  <!-- Outer card surface (readable on both light and dark GitHub themes) -->
+  <rect x="2" y="2" width="976" height="322" rx="14" fill="#f5f4ef" stroke="#d5ddd0" stroke-width="1.5"/>
+
+  <!-- Column 1: Inputs (x=24..228, w=204) -->
+  <text x="26" y="30" class="eyebrow">INPUTS</text>
+  <rect x="24" y="42" width="204" height="168" rx="10" fill="#fffefa" stroke="#dce2d9" stroke-width="1.2"/>
+  <rect x="38" y="56" width="32" height="28" rx="7" fill="#edf4e8"/>
+  <text x="44" y="74" class="mono">.mm</text>
+  <text x="78" y="69" class="title">Metamath 语料</text>
+  <text x="78" y="84" class="sub">ASCII 与 $[ include</text>
+  <line x1="38" y1="98" x2="214" y2="98" stroke="#e6ebe3" stroke-width="1"/>
+  <text x="38" y="120" class="sub">• demo0 / miu / hol.mm</text>
+  <text x="38" y="142" class="sub">• 完整 set.mm (48,097 定理)</text>
+  <text x="38" y="164" class="sub">• 自定义练习与 JSON 存档</text>
+  <text x="38" y="192" class="mono">只读输入 · 路径隔离</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="232" y1="126" x2="264" y2="126" stroke="#225d4c" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+
+  <!-- Column 2: Core (x=270..616, w=346) -->
+  <text x="272" y="30" class="eyebrow">DETERMINISTIC CORE</text>
+  <rect x="270" y="42" width="346" height="168" rx="12" fill="url(#coreGrad)"/>
+  <circle cx="294" cy="65" r="3" fill="#f3c778"/>
+  <circle cx="288" cy="75" r="3" fill="#f3c778"/>
+  <circle cx="300" cy="75" r="3" fill="#f3c778"/>
+  <text x="314" y="71" class="wtitle">MoonBit 确定性验证与执行内核</text>
+  <text x="314" y="87" class="wsub">JS · wasm-gc 双后端 · schema 1 协议</text>
+
+  <rect x="286" y="102" width="152" height="44" rx="7" fill="#ffffff" fill-opacity="0.11" stroke="#ffffff" stroke-opacity="0.18"/>
+  <text x="296" y="120" class="whead">词法 · 作用域 · 验证</text>
+  <text x="296" y="136" class="wsub">普通/压缩 · 局部重扫</text>
+
+  <rect x="448" y="102" width="152" height="44" rx="7" fill="#ffffff" fill-opacity="0.11" stroke="#ffffff" stroke-opacity="0.18"/>
+  <text x="458" y="120" class="whead">共享栈式执行器</text>
+  <text x="458" y="136" class="wsub">代换 · $d 检查 · 预览</text>
+
+  <rect x="286" y="156" width="314" height="40" rx="7" fill="#ffffff" fill-opacity="0.11" stroke="#ffffff" stroke-opacity="0.18"/>
+  <text x="296" y="172" class="whead">目标规划 goal_plan · 成对修复 repair</text>
+  <text x="296" y="188" class="wsub">有界规则窗口 · 失败见证复核 · 双路径与检查点</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="620" y1="126" x2="652" y2="126" stroke="#225d4c" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+
+  <!-- Column 3: Frontends (x=658..956, w=298) -->
+  <text x="660" y="30" class="eyebrow">INTERFACES</text>
+  <rect x="658" y="42" width="298" height="36" rx="8" fill="#fffefa" stroke="#dce2d9" stroke-width="1.2"/>
+  <circle cx="676" cy="60" r="4" fill="#225d4c"/>
+  <text x="688" y="64" class="title">浏览器工作台</text>
+  <text x="942" y="64" text-anchor="end" class="sub">纯静态 · Worker 隔离</text>
+
+  <rect x="658" y="86" width="298" height="36" rx="8" fill="#fffefa" stroke="#dce2d9" stroke-width="1.2"/>
+  <circle cx="676" cy="104" r="4" fill="#225d4c"/>
+  <text x="688" y="108" class="title">Node.js 24 CLI</text>
+  <text x="942" y="108" text-anchor="end" class="sub">零依赖 · 退出码 0..5</text>
+
+  <rect x="658" y="130" width="298" height="36" rx="8" fill="#fffefa" stroke="#dce2d9" stroke-width="1.2"/>
+  <circle cx="676" cy="148" r="4" fill="#225d4c"/>
+  <text x="688" y="152" class="title">JSONL stdio</text>
+  <text x="942" y="152" text-anchor="end" class="sub">常驻进程 · Agent 步进</text>
+
+  <rect x="658" y="174" width="298" height="36" rx="8" fill="#fffefa" stroke="#dce2d9" stroke-width="1.2"/>
+  <circle cx="676" cy="192" r="4" fill="#225d4c"/>
+  <text x="688" y="196" class="title">MoonBit / JS 库</text>
+  <text x="942" y="196" text-anchor="end" class="sub">Engine · dispatcher</text>
+
+  <!-- Vertical arrow down to independent oracle -->
+  <line x1="443" y1="214" x2="443" y2="240" stroke="#6d7971" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="455" y="231" class="sub">导出自足 .mm（不覆盖原文件）</text>
+
+  <!-- Bottom Bar: Independent C Oracle -->
+  <rect x="24" y="246" width="932" height="58" rx="10" fill="#edf4e8" stroke="#b9cfb1" stroke-width="1.3"/>
+  <rect x="40" y="260" width="30" height="30" rx="8" fill="#225d4c"/>
+  <path d="M49 275.5l4.2 4.2 8.3-9.2" fill="none" stroke="#fffefa" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="82" y="272" class="title">独立官方 Metamath C 复核（最终裁决）</text>
+  <text x="82" y="289" class="sub">浏览器内置 WebAssembly Worker（证明字节不出本机） · CLI 调用本机原生可执行文件 · 输出原始日志与 SHA-256 摘要</text>
+</svg>

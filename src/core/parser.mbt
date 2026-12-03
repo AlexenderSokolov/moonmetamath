@@ -96,6 +96,295 @@ fn next_parse_chunk(scanner : MMScanner) -> Result[Array[MMToken], MMError] {
 }
 
 ///|
+priv struct ParseScopeFrame {
+  variables_len : Int32
+  hypotheses_len : Int32
+  disjoint_len : Int32
+  variables_snapshot : Array[String]?
+  hypotheses_snapshot : Array[String]?
+  disjoint_snapshot : Array[(String, String)]?
+  opener : MMToken
+}
+
+///|
+fn pop_scope(env : MMEnv, frame : ParseScopeFrame) -> Unit {
+  if env.variables.length() > frame.variables_len {
+    env.variables_snapshot = frame.variables_snapshot
+  }
+  while env.variables.length() > frame.variables_len {
+    match env.variables.pop() {
+      Some(variable) => env.active_variables_set.remove(variable)
+      None => ()
+    }
+  }
+  if env.hypotheses.length() > frame.hypotheses_len {
+    env.hypotheses_snapshot = frame.hypotheses_snapshot
+  }
+  while env.hypotheses.length() > frame.hypotheses_len {
+    match env.hypotheses.pop() {
+      Some(idx) => {
+        let hyp = env.statements[idx]
+        if hyp.kind == "$f" {
+          env.active_f_map.remove(hyp.expression[1])
+        }
+      }
+      None => ()
+    }
+  }
+  if env.disjoint.length() > frame.disjoint_len {
+    env.disjoint_snapshot = frame.disjoint_snapshot
+  }
+  while env.disjoint.length() > frame.disjoint_len {
+    match env.disjoint.pop() {
+      Some(pair) => env.disjoint_set.remove(pair)
+      None => ()
+    }
+  }
+}
+
+///|
+fn parse_include_directive(
+  state : MMParseState,
+  source : String,
+  depth : Int32,
+  scopes : Array[ParseScopeFrame],
+  tokens : Array[MMToken],
+  first : MMToken,
+) -> Result[Unit, MMError] {
+  if scopes.length() != 0 {
+    return Err(
+      token_error(
+        first, "include_in_scope", "Includes are allowed only at top level",
+      ),
+    )
+  }
+  if 2 >= tokens.length() ||
+    tokens[2].text != "$]" ||
+    tokens[1].text.contains("$") {
+    return Err(
+      token_error(
+        first, "invalid_include", "Include requires one filename followed by $] in the same source",
+      ),
+    )
+  }
+  let included = match resolve_source_id(source, tokens[1].text) {
+    Some(name) => name
+    None =>
+      return Err(
+        token_error(
+          tokens[1],
+          "invalid_source_id",
+          "Include path must remain inside the logical bundle root",
+        ),
+      )
+  }
+  parse_file(state, included, depth + 1, tokens[1])
+}
+
+///|
+fn collect_statement_body(
+  tokens : Array[MMToken],
+  start_index : Int32,
+  first : MMToken,
+  kind : String,
+  max_expression_tokens : Int32,
+) -> Result[(Array[String], Array[String], Bool, MMToken), MMError] {
+  let expression : Array[String] = []
+  let proof : Array[String] = []
+  let mut in_proof = false
+  let mut i = start_index
+  while i < tokens.length() && tokens[i].text != "$." {
+    let token = tokens[i]
+    if token.text == "$=" && kind == "$p" && !in_proof {
+      in_proof = true
+    } else if token.text.has_prefix("$") {
+      return Err(
+        token_error(
+          token,
+          if token.text == "$[" {
+            "include_in_statement"
+          } else {
+            "invalid_declaration"
+          },
+          "Unexpected keyword within declaration",
+        ),
+      )
+    } else if in_proof {
+      proof.push(token.text)
+    } else {
+      expression.push(token.text)
+    }
+    if expression.length() > max_expression_tokens {
+      return Err(
+        token_error(
+          token, "resource_limit", "Declaration exceeds max_expression_tokens",
+        ),
+      )
+    }
+    i = i + 1
+  }
+  if i >= tokens.length() {
+    return Err(
+      token_error(
+        first, "unclosed_declaration", "Declaration is not terminated in this source",
+      ),
+    )
+  }
+  Ok((expression, proof, in_proof, tokens[i]))
+}
+
+///|
+fn declare_symbols(
+  env : MMEnv,
+  kind : String,
+  expression : Array[String],
+  scope_depth : Int32,
+  first : MMToken,
+) -> Result[Unit, MMError] {
+  if expression.length() == 0 {
+    return Err(
+      token_error(
+        first, "empty_declaration", "Symbol declaration cannot be empty",
+      ),
+    )
+  }
+  if kind == "$c" && scope_depth != 0 {
+    return Err(
+      token_error(
+        first, "constant_in_scope", "Constants are declared only at top level",
+      ),
+    )
+  }
+  for symbol in expression {
+    if env.labels.contains(symbol) {
+      return Err(
+        token_error(
+          first, "namespace_collision", "Mathematical symbol is already a label",
+        ),
+      )
+    }
+    if kind == "$c" {
+      if env.constants.contains(symbol) || env.ever_variables.contains(symbol) {
+        return Err(
+          token_error(
+            first, "duplicate_symbol", "Constant conflicts with an existing mathematical symbol",
+          ),
+        )
+      }
+      env.constants.set(symbol, env.statements.length())
+    } else {
+      if env.constants.contains(symbol) ||
+        env.active_variables_set.contains(symbol) {
+        return Err(
+          token_error(
+            first, "duplicate_symbol", "Variable conflicts with an active mathematical symbol",
+          ),
+        )
+      }
+      env.ever_variables.set(symbol, true)
+      env.active_variables_set.set(symbol, true)
+      env.variables.push(symbol)
+      env.variables_snapshot = None
+    }
+  }
+  Ok(())
+}
+
+///|
+fn declare_disjoint(
+  state : MMParseState,
+  expression : Array[String],
+  first : MMToken,
+) -> Result[Unit, MMError] {
+  let env = state.env
+  if expression.length() < 2 {
+    return Err(
+      token_error(
+        first, "invalid_disjoint", "$d requires at least two distinct active variables",
+      ),
+    )
+  }
+  let seen : Map[String, Bool] = Map([])
+  for symbol in expression {
+    if !env.active_variables_set.contains(symbol) {
+      return Err(
+        token_error(first, "invalid_disjoint", "$d requires active variables"),
+      )
+    }
+    if seen.contains(symbol) {
+      return Err(
+        token_error(first, "invalid_disjoint", "$d variables must be distinct"),
+      )
+    }
+    seen.set(symbol, true)
+  }
+  for a in 0..<expression.length() {
+    for b in (a + 1)..<expression.length() {
+      if state.disjoint_operations >= state.limits.max_operations {
+        return Err(
+          token_error(
+            first, "resource_limit", "Disjoint expansion exceeds max_operations",
+          ),
+        )
+      }
+      state.disjoint_operations = state.disjoint_operations + 1
+      let pair = pair_canonical(expression[a], expression[b])
+      if !env.disjoint_set.contains(pair) {
+        env.disjoint_set.set(pair, true)
+        env.disjoint.push(pair)
+        env.disjoint_snapshot = None
+      }
+    }
+  }
+  Ok(())
+}
+
+///|
+fn declare_floating(
+  env : MMEnv,
+  expression : Array[String],
+  first : MMToken,
+) -> Result[Unit, MMError] {
+  if expression.length() != 2 {
+    return Err(
+      token_error(
+        first, "invalid_floating", "$f requires a typecode and one variable",
+      ),
+    )
+  }
+  if !env.constants.contains(expression[0]) {
+    return Err(
+      token_error(first, "invalid_typecode", "$f typecode must be a constant"),
+    )
+  }
+  let variable = expression[1]
+  if !env.active_variables_set.contains(variable) {
+    return Err(
+      token_error(first, "undeclared_symbol", "$f requires an active variable"),
+    )
+  }
+  if active_f(env, variable) is Some(_) {
+    return Err(
+      token_error(
+        first, "duplicate_floating", "Variable already has an active $f",
+      ),
+    )
+  }
+  match env.variable_types.get(variable) {
+    Some(previous) =>
+      if previous != expression[0] {
+        return Err(
+          token_error(
+            first, "variable_type_conflict", "A variable cannot change its global typecode",
+          ),
+        )
+      }
+    None => env.variable_types.set(variable, expression[0])
+  }
+  Ok(())
+}
+
+///|
 fn parse_file(
   state : MMParseState,
   source : String,
@@ -136,17 +425,7 @@ fn parse_file(
   }
   state.token_count = state.token_count + token_count
   let env = state.env
-  let scopes : Array[
-    (
-      Int32,
-      Int32,
-      Int32,
-      Array[String]?,
-      Array[String]?,
-      Array[(String, String)]?,
-      MMToken,
-    ),
-  ] = []
+  let scopes : Array[ParseScopeFrame] = []
   while true {
     let tokens = match next_parse_chunk(scanner) {
       Ok(tokens) => tokens
@@ -155,44 +434,16 @@ fn parse_file(
     if tokens.is_empty() {
       break
     }
-    let mut i = 0
-    let first = tokens[i]
+    let first = tokens[0]
     let mut kind = first.text
     let mut label = ""
-    i = i + 1
+    let mut i = 1
     if kind == "$[" {
-      if scopes.length() != 0 {
-        return Err(
-          token_error(
-            first, "include_in_scope", "Includes are allowed only at top level",
-          ),
-        )
-      }
-      if i + 1 >= tokens.length() ||
-        tokens[i + 1].text != "$]" ||
-        tokens[i].text.contains("$") {
-        return Err(
-          token_error(
-            first, "invalid_include", "Include requires one filename followed by $] in the same source",
-          ),
-        )
-      }
-      let included = match resolve_source_id(source, tokens[i].text) {
-        Some(name) => name
-        None =>
-          return Err(
-            token_error(
-              tokens[i],
-              "invalid_source_id",
-              "Include path must remain inside the logical bundle root",
-            ),
-          )
-      }
-      match parse_file(state, included, depth + 1, tokens[i]) {
+      match
+        parse_include_directive(state, source, depth, scopes, tokens, first) {
         Ok(_) => ()
         Err(error) => return Err(error)
       }
-      i = i + 2
       continue
     }
     if kind == "${" {
@@ -200,17 +451,15 @@ fn parse_file(
         Err(e) => return Err(e)
         Ok(_) => ()
       }
-      scopes.push(
-        (
-          env.variables.length(),
-          env.hypotheses.length(),
-          env.disjoint.length(),
-          env.variables_snapshot,
-          env.hypotheses_snapshot,
-          env.disjoint_snapshot,
-          first,
-        ),
-      )
+      scopes.push({
+        variables_len: env.variables.length(),
+        hypotheses_len: env.hypotheses.length(),
+        disjoint_len: env.disjoint.length(),
+        variables_snapshot: env.variables_snapshot,
+        hypotheses_snapshot: env.hypotheses_snapshot,
+        disjoint_snapshot: env.disjoint_snapshot,
+        opener: first,
+      })
       continue
     }
     if kind == "$}" {
@@ -221,40 +470,7 @@ fn parse_file(
               first, "unexpected_scope_end", "Scope closes outside this source",
             ),
           )
-        Some((v, h, d, v_snap, h_snap, d_snap, _)) => {
-          if env.variables.length() > v {
-            env.variables_snapshot = v_snap
-          }
-          while env.variables.length() > v {
-            match env.variables.pop() {
-              Some(variable) => env.active_variables_set.remove(variable)
-              None => ()
-            }
-          }
-          if env.hypotheses.length() > h {
-            env.hypotheses_snapshot = h_snap
-          }
-          while env.hypotheses.length() > h {
-            match env.hypotheses.pop() {
-              Some(idx) => {
-                let hyp = env.statements[idx]
-                if hyp.kind == "$f" {
-                  env.active_f_map.remove(hyp.expression[1])
-                }
-              }
-              None => ()
-            }
-          }
-          if env.disjoint.length() > d {
-            env.disjoint_snapshot = d_snap
-          }
-          while env.disjoint.length() > d {
-            match env.disjoint.pop() {
-              Some(pair) => env.disjoint_set.remove(pair)
-              None => ()
-            }
-          }
-        }
+        Some(frame) => pop_scope(env, frame)
       }
       match add_decl(env, "", kind, [], [], first, first) {
         Err(e) => return Err(e)
@@ -285,48 +501,17 @@ fn parse_file(
         token_error(first, "unexpected_keyword", "Unexpected keyword: " + kind),
       )
     }
-    let expression : Array[String] = []
-    let proof : Array[String] = []
-    let mut in_proof = false
-    while i < tokens.length() && tokens[i].text != "$." {
-      let token = tokens[i]
-      if token.text == "$=" && kind == "$p" && !in_proof {
-        in_proof = true
-      } else if token.text.has_prefix("$") {
-        return Err(
-          token_error(
-            token,
-            if token.text == "$[" {
-              "include_in_statement"
-            } else {
-              "invalid_declaration"
-            },
-            "Unexpected keyword within declaration",
-          ),
-        )
-      } else if in_proof {
-        proof.push(token.text)
-      } else {
-        expression.push(token.text)
-      }
-      if expression.length() > state.limits.max_expression_tokens {
-        return Err(
-          token_error(
-            token, "resource_limit", "Declaration exceeds max_expression_tokens",
-          ),
-        )
-      }
-      i = i + 1
+    let (expression, proof, in_proof, last) = match
+      collect_statement_body(
+        tokens,
+        i,
+        first,
+        kind,
+        state.limits.max_expression_tokens,
+      ) {
+      Ok(body) => body
+      Err(error) => return Err(error)
     }
-    if i >= tokens.length() {
-      return Err(
-        token_error(
-          first, "unclosed_declaration", "Declaration is not terminated in this source",
-        ),
-      )
-    }
-    let last = tokens[i]
-    i = i + 1
     if kind == "$p" && (!in_proof || proof.length() == 0) {
       return Err(
         token_error(
@@ -334,144 +519,16 @@ fn parse_file(
         ),
       )
     }
-    if kind == "$c" || kind == "$v" {
-      if expression.length() == 0 {
-        return Err(
-          token_error(
-            first, "empty_declaration", "Symbol declaration cannot be empty",
-          ),
-        )
-      }
-      if kind == "$c" && scopes.length() != 0 {
-        return Err(
-          token_error(
-            first, "constant_in_scope", "Constants are declared only at top level",
-          ),
-        )
-      }
-      for symbol in expression {
-        if env.labels.contains(symbol) {
-          return Err(
-            token_error(
-              first, "namespace_collision", "Mathematical symbol is already a label",
-            ),
-          )
-        }
-        if kind == "$c" {
-          if env.constants.contains(symbol) ||
-            env.ever_variables.contains(symbol) {
-            return Err(
-              token_error(
-                first, "duplicate_symbol", "Constant conflicts with an existing mathematical symbol",
-              ),
-            )
-          }
-          env.constants.set(symbol, env.statements.length())
-        } else {
-          if env.constants.contains(symbol) ||
-            env.active_variables_set.contains(symbol) {
-            return Err(
-              token_error(
-                first, "duplicate_symbol", "Variable conflicts with an active mathematical symbol",
-              ),
-            )
-          }
-          env.ever_variables.set(symbol, true)
-          env.active_variables_set.set(symbol, true)
-          env.variables.push(symbol)
-          env.variables_snapshot = None
-        }
-      }
-    } else if kind == "$d" {
-      if expression.length() < 2 {
-        return Err(
-          token_error(
-            first, "invalid_disjoint", "$d requires at least two distinct active variables",
-          ),
-        )
-      }
-      let seen : Map[String, Bool] = Map([])
-      for symbol in expression {
-        if !env.active_variables_set.contains(symbol) {
-          return Err(
-            token_error(
-              first, "invalid_disjoint", "$d requires active variables",
-            ),
-          )
-        }
-        if seen.contains(symbol) {
-          return Err(
-            token_error(
-              first, "invalid_disjoint", "$d variables must be distinct",
-            ),
-          )
-        }
-        seen.set(symbol, true)
-      }
-      for a in 0..<expression.length() {
-        for b in (a + 1)..<expression.length() {
-          if state.disjoint_operations >= state.limits.max_operations {
-            return Err(
-              token_error(
-                first, "resource_limit", "Disjoint expansion exceeds max_operations",
-              ),
-            )
-          }
-          state.disjoint_operations = state.disjoint_operations + 1
-          let pair = pair_canonical(expression[a], expression[b])
-          if !env.disjoint_set.contains(pair) {
-            env.disjoint_set.set(pair, true)
-            env.disjoint.push(pair)
-            env.disjoint_snapshot = None
-          }
-        }
-      }
-    } else if kind == "$f" {
-      if expression.length() != 2 {
-        return Err(
-          token_error(
-            first, "invalid_floating", "$f requires a typecode and one variable",
-          ),
-        )
-      }
-      if !env.constants.contains(expression[0]) {
-        return Err(
-          token_error(
-            first, "invalid_typecode", "$f typecode must be a constant",
-          ),
-        )
-      }
-      let variable = expression[1]
-      if !env.active_variables_set.contains(variable) {
-        return Err(
-          token_error(
-            first, "undeclared_symbol", "$f requires an active variable",
-          ),
-        )
-      }
-      if active_f(env, variable) is Some(_) {
-        return Err(
-          token_error(
-            first, "duplicate_floating", "Variable already has an active $f",
-          ),
-        )
-      }
-      match env.variable_types.get(variable) {
-        Some(previous) =>
-          if previous != expression[0] {
-            return Err(
-              token_error(
-                first, "variable_type_conflict", "A variable cannot change its global typecode",
-              ),
-            )
-          }
-        None => env.variable_types.set(variable, expression[0])
-      }
-    } else {
-      match check_expression(env, expression, first) {
-        Err(e) => return Err(e)
-        Ok(_) => ()
-      }
+    let validated = match kind {
+      "$c" | "$v" =>
+        declare_symbols(env, kind, expression, scopes.length(), first)
+      "$d" => declare_disjoint(state, expression, first)
+      "$f" => declare_floating(env, expression, first)
+      _ => check_expression(env, expression, first)
+    }
+    match validated {
+      Err(e) => return Err(e)
+      Ok(_) => ()
     }
     match add_decl(env, label, kind, expression, proof, first, last) {
       Err(e) => return Err(e)
@@ -481,7 +538,7 @@ fn parse_file(
   if scopes.length() != 0 {
     return Err(
       token_error(
-        scopes[scopes.length() - 1].6,
+        scopes[scopes.length() - 1].opener,
         "unclosed_scope",
         "Scope is not terminated within this source",
       ),

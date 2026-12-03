@@ -8,10 +8,10 @@ MoonBit 原生 Metamath 验证与逐步证明执行库。JSON API 面向 agent �
 | --- | --- |
 | src/core/lexer、parser、environment | 源集合、ASCII 输入、include、声明与作用域 |
 | proof_step、substitution、compressed、verifier | 普通、压缩、交互共用的证明执行与检查 |
-| session、rules、goal、goal_search、export | 会话、标签精确查询、可信目标、从当前栈规划子目标及导出 |
-| repair、repair_wire、repair_search、repair_paired | 有界修复会话、隔离候选试验、证据排序、跨轮路径、批前检查点和共享计数。 [成对搜索与验收](docs/REPAIR_SEARCH.md) |
+| session、rules、goal、goal_grammar、goal_match、goal_search、export | 会话、标签精确查询、可信目标、语法词项与模式合一、从当前栈规划子目标及导出 |
+| repair、repair_wire、repair_search、repair_paired、repair_evidence | 有界修复会话、隔离候选试验、见证匹配与证据排序、跨轮路径、批前检查点和共享计数。 [成对搜索与验收](docs/REPAIR_SEARCH.md) |
 | src/proof_budget | 代换准入和修复收费的可独立验证算术 |
-| dispatch、根 api.mbt | schema 1 协议、独立 Engine 与公共入口 |
+| dispatch、dispatch_codec、根 api.mbt | schema 1 协议与编解码、独立 Engine 与公共入口 |
 | bin | 文件读取、文件命令、JSONL stdio Worker、动作校验及失败上下文 |
 | web | MoonBit 与 Metamath C WebAssembly 的独立 Worker、工作台视图、保存与恢复 |
 | scripts | 工具链、构建、检查、独立对照及打包 |

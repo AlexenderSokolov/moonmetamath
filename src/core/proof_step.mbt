@@ -152,6 +152,279 @@ fn event_retention_budget(
 // All validation, allocation bounds, substitution, and DV checks precede mutation.
 
 ///|
+fn resolve_dv_vars(
+  variable : String,
+  subst : Map[String, Array[String]],
+  active_vars : Map[String, Bool],
+  dv_cache : Map[String, Array[String]]?,
+  target : MMDecl,
+) -> Result[Array[String], MMError] {
+  if dv_cache is Some(cache) && cache.get(variable) is Some(cached) {
+    return Ok(cached)
+  }
+  match subst.get(variable) {
+    Some(expr) => {
+      let vars = expr_variables_map(expr, active_vars)
+      if dv_cache is Some(cache) {
+        cache.set(variable, vars)
+      }
+      Ok(vars)
+    }
+    None =>
+      Err(
+        proof_error(
+          target, "MissingSubstitution", "Missing mandatory variable substitution",
+        ),
+      )
+  }
+}
+
+///|
+fn simple_step_event(
+  label : String,
+  pushed : Int32,
+  result : Array[String],
+) -> MMStepEvent {
+  { label, hypotheses: [], substitutions: [], popped: 0, pushed, result, }
+}
+
+///|
+fn commit_simple_push(
+  session : MMSession,
+  target_stack : Array[Array[String]],
+  expr : Array[String],
+  label : String,
+  pushed : Int32,
+  is_verify : Bool,
+) -> Result[MMStepEvent, MMError] {
+  if is_verify {
+    target_stack.push(expr)
+    return Ok(simple_step_event(label, pushed, []))
+  }
+  let retained = match event_retention_budget(session, expr, [], 0) {
+    Ok(value) => value
+    Err(err) => return Err(err)
+  }
+  let stored = expr.copy()
+  target_stack.push(stored)
+  session.retained_tokens = retained
+  Ok(simple_step_event(label, pushed, stored.copy()))
+}
+
+///|
+fn check_disjoint_conditions(
+  session : MMSession,
+  target : MMDecl,
+  disjoint : Array[(String, String)],
+  subst : Map[String, Array[String]],
+  witness : ((MMRepairWitness) -> Unit)?,
+) -> Result[Unit, MMError] {
+  if disjoint.is_empty() {
+    return Ok(())
+  }
+  let dv_cache : Map[String, Array[String]]? = if disjoint.length() > 1 {
+    Some(Map([]))
+  } else {
+    None
+  }
+  let active_vars = session_active_variables_map(session)
+  let active_dv = session_active_disjoint_map(session)
+  for pair in disjoint {
+    let left_vars = match
+      resolve_dv_vars(pair.0, subst, active_vars, dv_cache, target) {
+      Ok(vars) => vars
+      Err(err) => return Err(err)
+    }
+    let right_vars = match
+      resolve_dv_vars(pair.1, subst, active_vars, dv_cache, target) {
+      Ok(vars) => vars
+      Err(err) => return Err(err)
+    }
+    for x in left_vars {
+      for y in right_vars {
+        if x == y || !has_disjoint_map(active_dv, x, y) {
+          if witness is Some(record) {
+            record(
+              DisjointWitness(
+                pair.0,
+                pair.1,
+                x,
+                y,
+                if x == y {
+                  "same_variable"
+                } else {
+                  "missing_active_disjoint_pair"
+                },
+              ),
+            )
+          }
+          return Err(
+            proof_error(
+              target,
+              "DisjointViolation",
+              "Disjoint variable condition violated for " + x + ", " + y,
+            ),
+          )
+        }
+      }
+    }
+  }
+  Ok(())
+}
+
+///|
+fn apply_assertion(
+  session : MMSession,
+  target : MMDecl,
+  decl : MMDecl,
+  is_verify : Bool,
+  witness : ((MMRepairWitness) -> Unit)?,
+) -> Result[MMStepEvent, MMError] {
+  let label = decl.label
+  let count = decl.hypothesis_indices.length()
+  let base = session.stack.length() - count
+  if base < 0 {
+    if witness is Some(record) {
+      record(StackUnderflowWitness(count, session.stack.length()))
+    }
+    return Err(
+      proof_error(
+        target,
+        "StackUnderflow",
+        "Not enough mandatory hypotheses for " + label,
+      ),
+    )
+  }
+  let subst : Map[String, Array[String]] = Map([])
+  let substitutions : Array[(String, Array[String])] = []
+  // Construct all floating substitutions before checking any essential.
+  // Stack positions still follow the original interleaved declaration order.
+  for i = 0; i < count; i = i + 1 {
+    let hyp = session.db.statements[decl.hypothesis_indices[i]]
+    if hyp.kind == "$f" {
+      let entry = session.stack[base + i]
+      if entry.is_empty() || entry[0] != hyp.expression[0] {
+        if witness is Some(record) {
+          record(
+            MismatchWitness(
+              hyp.label,
+              base + i,
+              [hyp.expression[0]],
+              if entry.is_empty() {
+                []
+              } else {
+                [entry[0]]
+              },
+            ),
+          )
+        }
+        return Err(
+          proof_error(
+            target,
+            "TypecodeMismatch",
+            "Floating hypothesis typecode mismatch for " + hyp.label,
+          ),
+        )
+      }
+      let replacement = Array::makei(entry.length() - 1, j => entry[j + 1])
+      subst[hyp.expression[1]] = replacement
+      if !is_verify {
+        substitutions.push((hyp.expression[1], replacement.copy()))
+      }
+    }
+  }
+  for i = 0; i < count; i = i + 1 {
+    let hyp = session.db.statements[decl.hypothesis_indices[i]]
+    if hyp.kind == "$e" {
+      let expected = match
+        bounded_substitute(
+          hyp.expression,
+          subst,
+          session.limits.max_expression_tokens,
+          target,
+        ) {
+        Ok(value) => value
+        Err(err) => return Err(err)
+      }
+      if session.stack[base + i] != expected {
+        if witness is Some(record) {
+          record(
+            MismatchWitness(
+              hyp.label,
+              base + i,
+              expected,
+              session.stack[base + i].copy(),
+            ),
+          )
+        }
+        return Err(
+          proof_error(
+            target,
+            "EssentialMismatch",
+            "Essential hypothesis mismatch for " + hyp.label,
+          ),
+        )
+      }
+    }
+  }
+  match
+    check_disjoint_conditions(session, target, decl.disjoint, subst, witness) {
+    Ok(_) => ()
+    Err(err) => return Err(err)
+  }
+  let result = match
+    bounded_substitute(
+      decl.expression,
+      subst,
+      session.limits.max_expression_tokens,
+      target,
+    ) {
+    Ok(value) => value
+    Err(err) => return Err(err)
+  }
+  if base >= session.limits.max_stack_items {
+    return Err(
+      proof_error(target, "ResourceLimit", "Proof stack limit exceeded"),
+    )
+  }
+  let retained = if is_verify {
+    session.retained_tokens
+  } else {
+    match event_retention_budget(session, result, substitutions, count) {
+      Ok(value) => value
+      Err(err) => return Err(err)
+    }
+  }
+  while session.stack.length() > base {
+    let _ = session.stack.pop()
+  }
+  session.stack.push(result)
+  if !is_verify {
+    session.retained_tokens = retained
+  }
+  let event : MMStepEvent = if is_verify {
+    {
+      label,
+      hypotheses: [],
+      substitutions: [],
+      popped: count,
+      pushed: 1,
+      result: [],
+    }
+  } else {
+    {
+      label,
+      hypotheses: decl.hypotheses.copy(),
+      substitutions,
+      popped: count,
+      pushed: 1,
+      result: result.copy(),
+    }
+  }
+  Ok(event)
+}
+
+///|
 fn execute_op(
   session : MMSession,
   op : ProofOp,
@@ -171,7 +444,6 @@ fn execute_op(
     )
   }
   let is_verify = session.mode == "verify"
-  let mut retained_tokens = session.retained_tokens
   let event = match op {
     SaveTop => {
       if session.stack.is_empty() {
@@ -187,31 +459,17 @@ fn execute_op(
         )
       }
       let top = session.stack[session.stack.length() - 1]
-      if is_verify {
-        session.saved.push(top)
-        {
-          label: "save_top",
-          hypotheses: [],
-          substitutions: [],
-          popped: 0,
-          pushed: 0,
-          result: [],
-        }
-      } else {
-        let expr = top.copy()
-        retained_tokens = match event_retention_budget(session, expr, [], 0) {
-          Ok(value) => value
-          Err(err) => return Err(err)
-        }
-        session.saved.push(expr)
-        {
-          label: "save_top",
-          hypotheses: [],
-          substitutions: [],
-          popped: 0,
-          pushed: 0,
-          result: expr.copy(),
-        }
+      match
+        commit_simple_push(
+          session,
+          session.saved,
+          top,
+          "save_top",
+          0,
+          is_verify,
+        ) {
+        Ok(value) => value
+        Err(err) => return Err(err)
       }
     }
     ReuseSaved(index) => {
@@ -227,32 +485,17 @@ fn execute_op(
           proof_error(target, "ResourceLimit", "Proof stack limit exceeded"),
         )
       }
-      let saved_expr = session.saved[index]
-      if is_verify {
-        session.stack.push(saved_expr)
-        {
-          label: "reuse_saved",
-          hypotheses: [],
-          substitutions: [],
-          popped: 0,
-          pushed: 1,
-          result: [],
-        }
-      } else {
-        let expr = saved_expr.copy()
-        retained_tokens = match event_retention_budget(session, expr, [], 0) {
-          Ok(value) => value
-          Err(err) => return Err(err)
-        }
-        session.stack.push(expr)
-        {
-          label: "reuse_saved",
-          hypotheses: [],
-          substitutions: [],
-          popped: 0,
-          pushed: 1,
-          result: expr.copy(),
-        }
+      match
+        commit_simple_push(
+          session,
+          session.stack,
+          session.saved[index],
+          "reuse_saved",
+          1,
+          is_verify,
+        ) {
+        Ok(value) => value
+        Err(err) => return Err(err)
       }
     }
     ApplyLabel(_) | ApplyDecl(_) => {
@@ -265,7 +508,6 @@ fn execute_op(
           }
         _ => abort("unreachable")
       }
-      let label = decl.label
       if decl.kind == "$f" || decl.kind == "$e" {
         if session.stack.length() >= session.limits.max_stack_items ||
           decl.expression.length() > session.limits.max_expression_tokens {
@@ -275,270 +517,28 @@ fn execute_op(
             ),
           )
         }
-        if is_verify {
-          session.stack.push(decl.expression)
-          {
-            label,
-            hypotheses: [],
-            substitutions: [],
-            popped: 0,
-            pushed: 1,
-            result: [],
-          }
-        } else {
-          retained_tokens = match
-            event_retention_budget(session, decl.expression, [], 0) {
-            Ok(value) => value
-            Err(err) => return Err(err)
-          }
-          session.stack.push(decl.expression.copy())
-          {
-            label,
-            hypotheses: [],
-            substitutions: [],
-            popped: 0,
-            pushed: 1,
-            result: decl.expression.copy(),
-          }
-        }
-      } else {
-        let count = decl.hypothesis_indices.length()
-        let base = session.stack.length() - count
-        if base < 0 {
-          if witness is Some(record) {
-            record(StackUnderflowWitness(count, session.stack.length()))
-          }
-          return Err(
-            proof_error(
-              target,
-              "StackUnderflow",
-              "Not enough mandatory hypotheses for " + label,
-            ),
-          )
-        }
-        let subst : Map[String, Array[String]] = Map([])
-        let substitutions : Array[(String, Array[String])] = []
-        // Construct all floating substitutions before checking any essential.
-        // Stack positions still follow the original interleaved declaration order.
-        for i = 0; i < count; i = i + 1 {
-          let hyp = session.db.statements[decl.hypothesis_indices[i]]
-          if hyp.kind == "$f" {
-            let entry = session.stack[base + i]
-            if entry.is_empty() || entry[0] != hyp.expression[0] {
-              if witness is Some(record) {
-                record(
-                  MismatchWitness(
-                    hyp.label,
-                    base + i,
-                    [hyp.expression[0]],
-                    if entry.is_empty() {
-                      []
-                    } else {
-                      [entry[0]]
-                    },
-                  ),
-                )
-              }
-              return Err(
-                proof_error(
-                  target,
-                  "TypecodeMismatch",
-                  "Floating hypothesis typecode mismatch for " + hyp.label,
-                ),
-              )
-            }
-            let replacement = Array::makei(entry.length() - 1, j => entry[j + 1])
-            subst[hyp.expression[1]] = replacement
-            if !is_verify {
-              substitutions.push((hyp.expression[1], replacement.copy()))
-            }
-          }
-        }
-        for i = 0; i < count; i = i + 1 {
-          let hyp = session.db.statements[decl.hypothesis_indices[i]]
-          if hyp.kind == "$e" {
-            let expected = match
-              bounded_substitute(
-                hyp.expression,
-                subst,
-                session.limits.max_expression_tokens,
-                target,
-              ) {
-              Ok(value) => value
-              Err(err) => return Err(err)
-            }
-            if session.stack[base + i] != expected {
-              if witness is Some(record) {
-                record(
-                  MismatchWitness(
-                    hyp.label,
-                    base + i,
-                    expected,
-                    session.stack[base + i].copy(),
-                  ),
-                )
-              }
-              return Err(
-                proof_error(
-                  target,
-                  "EssentialMismatch",
-                  "Essential hypothesis mismatch for " + hyp.label,
-                ),
-              )
-            }
-          }
-        }
-        if !decl.disjoint.is_empty() {
-          let use_cache = decl.disjoint.length() > 1
-          let dv_cache : Map[String, Array[String]]? = if use_cache {
-            Some(Map([]))
-          } else {
-            None
-          }
-          let active_vars = session_active_variables_map(session)
-          let active_dv = session_active_disjoint_map(session)
-          for pair in decl.disjoint {
-            let left_vars = match dv_cache {
-              Some(cache) =>
-                match cache.get(pair.0) {
-                  Some(cached) => cached
-                  None =>
-                    match subst.get(pair.0) {
-                      Some(expr) => {
-                        let vars = expr_variables_map(expr, active_vars)
-                        cache.set(pair.0, vars)
-                        vars
-                      }
-                      None =>
-                        return Err(
-                          proof_error(
-                            target, "MissingSubstitution", "Missing mandatory variable substitution",
-                          ),
-                        )
-                    }
-                }
-              None =>
-                match subst.get(pair.0) {
-                  Some(expr) => expr_variables_map(expr, active_vars)
-                  None =>
-                    return Err(
-                      proof_error(
-                        target, "MissingSubstitution", "Missing mandatory variable substitution",
-                      ),
-                    )
-                }
-            }
-            let right_vars = match dv_cache {
-              Some(cache) =>
-                match cache.get(pair.1) {
-                  Some(cached) => cached
-                  None =>
-                    match subst.get(pair.1) {
-                      Some(expr) => {
-                        let vars = expr_variables_map(expr, active_vars)
-                        cache.set(pair.1, vars)
-                        vars
-                      }
-                      None =>
-                        return Err(
-                          proof_error(
-                            target, "MissingSubstitution", "Missing mandatory variable substitution",
-                          ),
-                        )
-                    }
-                }
-              None =>
-                match subst.get(pair.1) {
-                  Some(expr) => expr_variables_map(expr, active_vars)
-                  None =>
-                    return Err(
-                      proof_error(
-                        target, "MissingSubstitution", "Missing mandatory variable substitution",
-                      ),
-                    )
-                }
-            }
-            for x in left_vars {
-              for y in right_vars {
-                if x == y || !has_disjoint_map(active_dv, x, y) {
-                  if witness is Some(record) {
-                    record(
-                      DisjointWitness(
-                        pair.0,
-                        pair.1,
-                        x,
-                        y,
-                        if x == y {
-                          "same_variable"
-                        } else {
-                          "missing_active_disjoint_pair"
-                        },
-                      ),
-                    )
-                  }
-                  return Err(
-                    proof_error(
-                      target,
-                      "DisjointViolation",
-                      "Disjoint variable condition violated for " + x + ", " + y,
-                    ),
-                  )
-                }
-              }
-            }
-          }
-        }
-        let result = match
-          bounded_substitute(
+        match
+          commit_simple_push(
+            session,
+            session.stack,
             decl.expression,
-            subst,
-            session.limits.max_expression_tokens,
-            target,
+            decl.label,
+            1,
+            is_verify,
           ) {
           Ok(value) => value
           Err(err) => return Err(err)
         }
-        if base >= session.limits.max_stack_items {
-          return Err(
-            proof_error(target, "ResourceLimit", "Proof stack limit exceeded"),
-          )
-        }
-        if !is_verify {
-          retained_tokens = match
-            event_retention_budget(session, result, substitutions, count) {
-            Ok(value) => value
-            Err(err) => return Err(err)
-          }
-        }
-        while session.stack.length() > base {
-          let _ = session.stack.pop()
-        }
-        session.stack.push(result)
-        if is_verify {
-          {
-            label,
-            hypotheses: [],
-            substitutions: [],
-            popped: count,
-            pushed: 1,
-            result: [],
-          }
-        } else {
-          {
-            label,
-            hypotheses: decl.hypotheses.copy(),
-            substitutions,
-            popped: count,
-            pushed: 1,
-            result: result.copy(),
-          }
+      } else {
+        match apply_assertion(session, target, decl, is_verify, witness) {
+          Ok(value) => value
+          Err(err) => return Err(err)
         }
       }
     }
   }
   session.operations = session.operations + 1
-  if session.mode != "verify" {
-    session.retained_tokens = retained_tokens
+  if !is_verify {
     session.events.push({
       label: event.label,
       hypotheses: event.hypotheses.copy(),
