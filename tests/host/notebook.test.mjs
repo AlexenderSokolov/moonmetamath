@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { coreClient } from '../../bin/host.mjs';
+import { advanceRepairHistory, startRepairHistory } from '../../web/repair.mjs';
 
 const notebook = await import('../../web/notebook.mjs').catch((error) => {
   if (error.code === 'ERR_MODULE_NOT_FOUND') return {};
@@ -64,6 +65,44 @@ test('notebook replays a partial proof into the exact native state with fresh ha
   saved.sources[0].text = '';
   assert.equal(restored.bundle.sources[0].text, bundle.sources[0].text);
   assert.equal(restored.events[0].label, 'ax');
+});
+
+test('repair notebook replays the manual prefix and a charged search failure', async () => {
+  const { createRepairNotebook, restoreNotebook } = functions();
+  const proof = { entry: 'repair.mm', sources: [{ source_id: 'repair.mm',
+    text: '$c t a b c $. axa $a t a $. axb $a t b $. ${ h $e t a $. rule $a t c $. $} pre $p t a $= axa $. target $p t c $= ? $. tail $p t b $= axb $.' }] };
+  const request = await client();
+  const preparation = { database: { max_operations: 1 }, session: { max_operations: 2 } };
+  const original = await start((fields) => request(fields.operation === 'theorems' ? fields : {
+    ...fields, limits: fields.operation === 'start' ? preparation.session : preparation.database,
+  }), proof);
+  assert.equal(original.report.outcome, 'resource_limit');
+  const startOptions = { mode: 'search', limits: { max_operations: 123456 } };
+  const opened = await request({ operation: 'repair_start', ...startOptions,
+    database_id: original.database_id, target_label: 'target', initial_labels: ['axa'] });
+  const round = { expected_round: 1, candidates: [{ base: 'current', labels: ['axb', 'rule'] }] };
+  const replied = await request({ operation: 'repair_try', repair_id: opened.data.repair_id, ...round });
+  const history = advanceRepairHistory(startRepairHistory(opened.data, ['axa']), replied.data, round.candidates);
+  assert.equal(history.data.state, 'open');
+  assert.ok(history.data.work_used > opened.data.work_used);
+  history.journal = { preparation, start: startOptions, rounds: [round] };
+  const saved = await createRepairNotebook({ bundle: proof, target_label: 'target',
+    actions: [action('axa')], completed: false }, history);
+
+  const candidate = await client();
+  const calls = [];
+  const restored = await restoreNotebook(saved, (fields) => {
+    calls.push(fields);
+    const needsBudget = ['load', 'verify', 'start', 'repair_start'].includes(fields.operation);
+    return candidate(needsBudget ? { limits: { max_operations: 0 }, ...fields } : fields);
+  });
+  assert.deepEqual(restored.events.map(event => event.label), ['axa']);
+  assert.deepEqual(restored.repair.labels, history.labels);
+  assert.equal(restored.repair.data.work_used, history.data.work_used);
+  assert.deepEqual(calls.find(call => call.operation === 'verify').limits, preparation.database);
+  assert.deepEqual(calls.find(call => call.operation === 'start').limits, preparation.session);
+  assert.deepEqual(calls.find(call => call.operation === 'repair_start').limits, startOptions.limits);
+  assert.deepEqual(restored.repair.journal.rounds, [round]);
 });
 
 test('completed notebooks finish by native replay and remain independently exportable', async () => {

@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { isDeepStrictEqual } from 'node:util';
 import { readBundle } from '../bin/host.mjs';
 import { verify } from './oracle.mjs';
 
@@ -112,9 +113,26 @@ export async function pathIsolationWorkload(workspace, out) {
     const second = await submit(first, [candidate(a, 'current', 'lifta'), candidate(b, 'current', 'noise')]);
     const [rootA, rootB] = [1, 2].map(checkpoint => second.paths.find(path => path.checkpoint === checkpoint));
     requireContract(rootA && rootB && second.work_used === 5, 'distinct-checkpoint-lengths', second);
+    const inspect = () => callOk(call, 'repair_inspect', { repair_id });
+    const before = await inspect();
+    const plan = await callOk(call, 'goal_plan', { repair_id });
+    const afterPlan = await inspect();
+    requireContract(isDeepStrictEqual(before, afterPlan), 'goal-plan-preserves-repair', { before, after: afterPlan });
+    const planned = plan.candidates.find(item => isDeepStrictEqual(item, candidate(rootB, 'checkpoint', 'final')));
+    requireContract(planned, 'goal-plan-uses-own-checkpoint', plan);
+
+    const candidates = [candidate(rootA, 'current', 'noise'), planned];
+    const staleRound = first.next_round;
+    const stale = await call('repair_try', { repair_id, expected_round: staleRound, candidates });
+    const afterStale = await inspect();
+    const diagnostic = stale.diagnostics[0]?.code;
+    requireContract(stale.status === 'error' && diagnostic === 'InvalidRepairRound', 'stale-round-rejected', {
+      request_round: staleRound, next_round: before.next_round, response: stale,
+    });
+    requireContract(isDeepStrictEqual(before, afterStale), 'stale-round-preserves-repair', { before, after: afterStale });
+
     const completion = await call('repair_try', {
-      repair_id, expected_round: second.next_round,
-      candidates: [candidate(rootA, 'current', 'noise'), candidate(rootB, 'checkpoint', 'final')],
+      repair_id, expected_round: before.next_round, candidates,
     });
     const data = completion.data;
     requireContract(completion.status === 'ok' && data.state === 'candidate' && data.selected_candidate === 1 &&
@@ -123,6 +141,10 @@ export async function pathIsolationWorkload(workspace, out) {
       export: await callOk(call, 'repair_export', { repair_id, new_label: exportLabel }),
       checkpoints: second.paths.map(path => ({ steps: path.successful_step_count, checkpoint: path.checkpoint })),
       attempts: data.attempts, work_used: data.work_used,
+      before_final_round: {
+        next_round: before.next_round, work_used: before.work_used, planned_candidate: planned,
+        stale_round: { expected_round: staleRound, diagnostic },
+      },
     };
   });
   const pairedFile = join(out, 'paired.mm');
@@ -144,6 +166,6 @@ export async function pathIsolationWorkload(workspace, out) {
   requireContract((await readFile(legacyFile)).equals(await readFile(pairedFile)), 'same-frozen-export', legacyOracle);
   return {
     requirement: 'path-checkpoint-own', checkpoints: exported.checkpoints, attempts: exported.attempts,
-    work_used: exported.work_used, paired: pairedOracle, legacy: legacyOracle,
+    before_final_round: exported.before_final_round, work_used: exported.work_used, paired: pairedOracle, legacy: legacyOracle,
   };
 }

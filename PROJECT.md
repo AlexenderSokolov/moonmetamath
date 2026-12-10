@@ -61,6 +61,8 @@ run_check.sh/.ps1、run_foundation.sh/.ps1 沿用上述脚本。验收覆盖核�
 
 ## 历史与当前工作
 
+2026-12-10 的本地候选以 `63a80382` 为基线，修复增量复验、独立 C 判定和文件 CLI 资源诊断，并支持继续已保存的双路径修复。实现定位与复验入口见 [判定修复与断点恢复](notes/PROJECT_REUSE.md#2026-12-10-判定修复与断点恢复)。
+
 0.9.3 完成核心性能与 `$d` 校验顺序修复、`goal_search` 多类型语法／上下文绑定／有界前向消去与重复前提去重、`repair_paired` 多次使用义务归因修复、`--solve --rule-profile`（含 `multi-typed-recent-8`）及 Web 规划子目标精确检视与填入交互；核心双后端各 168 项、宿主 229 项、外部样例 79 项与 `set.mm` 512 MiB 全量 48,097 证明回归通过。性能记录见 [性能记录](docs/PERFORMANCE.md)，最近进展见 [PROGRESS](PROGRESS.md)。
 
 0.8.0 已发布并完成线上验收，源码 `5ac466d`、CI `41821337175`。新增 interaction 测量、create_goal 可选真实报告和空查询定理索引；核心双后端各 151 项、宿主 117 项、外部样例 79 项通过，公网浏览器含完整 set.mm 的 24 项及实际大库导出官方 C 验证通过。注册表新接口和下载包的 512 MiB stdio 全库流程均已验证。三次样本中位数显示 set 新目标链由 19.30 秒降至 10.98 秒，T7 独立全页查询由 1.53 秒降至 0.187 秒；hol 查询无确定收益。512 MiB 对照总耗时增加 12.60%，低于既定判断线。完整取舍与数据见 [性能记录](docs/PERFORMANCE.md)，发布入口为 [PROGRESS](PROGRESS.md) 和源码工作区的 `artifacts/publication-v08/publication.json`。

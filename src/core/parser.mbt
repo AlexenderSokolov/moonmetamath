@@ -654,6 +654,7 @@ pub fn parse_sources_with_limits(
         ever_variables: env.ever_variables,
         entry,
         sources: normalized,
+        verification_cutoff: None,
       })
     }
   }

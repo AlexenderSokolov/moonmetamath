@@ -145,6 +145,9 @@ pub fn start_proof(
       break
     }
     if decl.kind == "$p" && decl.status != "verified" {
+      if db.verification_cutoff is Some((order, error)) && order <= decl.order {
+        return Err(error)
+      }
       return Err(
         proof_error(
           target,

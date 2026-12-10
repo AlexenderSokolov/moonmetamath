@@ -17,6 +17,9 @@ const repairInputs = [
   'src/proof_budget/charge.mbt', 'src/core/repair.mbt', 'src/core/repair_wire.mbt',
   'src/core/repair_search.mbt', 'bin/moonmetamath.mjs', 'bin/stdio.mjs', 'bin/stdio-worker.mjs',
 ];
+const goalPlanningSources = [
+  'src/core/goal_search.mbt', 'src/core/goal_grammar.mbt', 'src/core/goal_match.mbt',
+];
 const budgetObligations = ["can_append_tokens'vc", "charge_work'vc"];
 
 export const programClaims = {
@@ -42,14 +45,14 @@ export const programClaims = {
     test: 'tests/host/repair-search.test.mjs',
   },
   paired_search: {
-    inputs: [...shared, ...repairInputs, 'src/core/repair_paired.mbt', 'src/core/repair_evidence.mbt',
+    inputs: [...shared, ...repairInputs, ...goalPlanningSources, 'src/core/repair_paired.mbt', 'src/core/repair_evidence.mbt',
       'tests/host/paired-search.test.mjs', 'tests/host/program-verification-evolution.test.mjs',
       'scripts/program-verification-evolution.mjs', 'scripts/program-verification-workload.mjs',
       'examples/program-verification/path-isolation.mm', 'examples/program-verification/token-limit.mm',
       'scripts/oracle.mjs', 'web/c-verdict.mjs'],
-    callers: ['src/core/repair_paired.mbt#try_paired_repair'],
+    callers: ['src/core/repair_paired.mbt#try_paired_repair', 'src/core/goal_search.mbt#goal_plan_json'],
     rely: 'Each candidate names a live parent in the frozen round and uses a visible, validated baseline and sequence.',
-    guarantee: 'Retained paths have independent checkpoints. Both candidates share one budget and a successful export keeps the frozen target.',
+    guarantee: 'Retained paths have independent checkpoints. Goal planning and stale round rejection preserve the repair state. Both candidates share one budget and a successful export keeps the frozen target.',
     obligations: budgetObligations,
     test: 'tests/host/program-verification-evolution.test.mjs',
     core_test: 'tests/host/paired-search.test.mjs',
@@ -65,7 +68,7 @@ export const programClaims = {
     core_test: 'tests/host/proof-solve.test.mjs',
   },
   goal_planning: {
-    inputs: ['src/core/types.mbt', 'src/core/dispatch.mbt', 'src/core/dispatch_codec.mbt', 'src/core/goal_search.mbt', 'src/core/goal_grammar.mbt', 'src/core/goal_match.mbt',
+    inputs: ['src/core/types.mbt', 'src/core/dispatch.mbt', 'src/core/dispatch_codec.mbt', ...goalPlanningSources,
       'src/core/session.mbt', 'src/core/substitution.mbt',
       'src/proof_budget/append.mbt', 'src/core/repair_wire.mbt', 'bin/proof-solve.mjs', 'scripts/oracle.mjs', 'web/c-verdict.mjs',
       'examples/program-verification/token-limit.mm', 'tests/host/goal-plan.test.mjs'],

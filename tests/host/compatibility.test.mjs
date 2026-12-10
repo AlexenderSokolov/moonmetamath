@@ -35,7 +35,8 @@ test('frozen notebook negative controls reject a future version and altered byte
   const saved = JSON.parse(readFileSync(new URL(manifest.fixtures[0].file, base), 'utf8'));
   let calls = 0;
   const request = () => { calls++; throw new Error('must not contact core'); };
-  await assert.rejects(restoreNotebook({ ...saved, schema_version: 2 }, request), /schema_version/);
+  await assert.rejects(restoreNotebook({ ...saved, schema_version: 3 }, request), /schema_version/);
+  await assert.rejects(restoreNotebook({ ...saved, schema_version: 2 }, request), /repair document/);
   const corrupt = structuredClone(saved);
   corrupt.sources[0].text += ' altered';
   await assert.rejects(restoreNotebook(corrupt, request), /hash mismatch/);

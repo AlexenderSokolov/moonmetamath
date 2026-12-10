@@ -16,6 +16,8 @@ node scripts/moon-verify.mjs replay artifacts/moon-verify-result --out artifacts
 | `verify` | 读取明确标记 `reviewed` 的规约文件。`--since RECEIPT` 沿旧图和新图的反向调用关系传播变更，删除的边仍可影响旧调用方。证据内容、文件级变更和上次未完成检验也参与选择。 | `result.json` 保存收据、源码、规约、运行工具副本的身份及逐条状态。检查包括固定探针、已登记的 Moon 测试和指定 `moon prove` 义务。 |
 | `replay` | 校验源码、规约、归档脚本和当前工具链身份，在新目录重跑原来的检查。 | 新 `result.json` 给出 `reproduced` 或 `different`、原始和重放的检查结果。模型调用为零。 |
 
+基线缺少目标后端、切换目标后端，或聚焦扫描的源码快照发生变化时，`verify --since` 重新执行全部已审阅规约。`impact.reasons` 分别记录 `baseline_target_missing`、`target_changed` 或 `source_changed_in_focused_scan`。
+
 规约文件使用 `schema_version: 1`、`status: "reviewed"` 和 `contracts` 数组。每条规约包含唯一 `id`、`symbol`、调用条件 `rely`、承诺 `guarantee`、源码跨度 `evidence`、固定输入 `probes`、现有 `tests` 和 `proof`。证据跨度的 `line` 和 `end_line` 从 1 开始。固定探针的 `args` 和 `expected` 均使用文字表示，例如 `["1", "2", "3"]` 和 `"true"`。支持有界整数、布尔值、有限小数、可打印 ASCII 字符串和具有无参构造器的枚举参数。复杂状态场景在 `tests` 登记现有 MoonBit 测试的文件和准确名称。机器证明在 `proof` 指定 `package_dir` 与 `obligations`，例如 `can_append_tokens'vc`。须有成功的证明报告及对应 Why3 规约。
 
 遇到函数值传递、语义引用缺失或无法可靠归属的位置，扫描将覆盖状态记为 `conservative`，复验选中全部相关规约并运行模块测试。`tested` 和 `proved` 分别表示实际测试通过和机器义务通过。固定输入得到不同结果时记录 `counterexample`、期望和可观察值。`not_proved`、`coverage_insufficient` 和 `tool_error` 有各自的状态。命令退出值 0 表示命令完成，1 表示发现固定反例或重放差异，2 表示诊断需要处理。

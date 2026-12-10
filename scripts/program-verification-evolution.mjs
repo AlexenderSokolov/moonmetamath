@@ -44,6 +44,13 @@ const mutations = [
     affected: ['paired_search'],
     workload: pathIsolationWorkload, violation: 'path-checkpoint-own',
   },
+  {
+    id: 'stale-round', file: 'src/core/repair_paired.mbt',
+    pattern: /expected_round != repair\.rounds \+ 1 \|\| (?=repair_state\(repair\) != "open")/g,
+    replacement: '',
+    affected: ['paired_search'],
+    workload: pathIsolationWorkload, violation: 'stale-round-rejected',
+  },
 ];
 
 function sha256(bytes) {

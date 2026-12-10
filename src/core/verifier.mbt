@@ -75,6 +75,7 @@ pub fn verify_database(db : MMDatabase, limits : Limits) -> MMReport {
       ],
     }
   }
+  db.verification_cutoff = None
   let diagnostics : Array[MMError] = []
   let mut verified_count = 0
   let mut invalid_count = 0
@@ -148,6 +149,7 @@ pub fn verify_database(db : MMDatabase, limits : Limits) -> MMReport {
         diagnostics.push(err)
         if is_resource_limit(err.code) {
           resource_limit = true
+          db.verification_cutoff = Some((decl.order, err))
           not_checked_count = not_checked_count + 1
         } else if err.code == "IncompleteProof" {
           if !previously_verified {

@@ -44,6 +44,7 @@ pub struct MMDatabase {
   priv ever_variables : Map[String, Bool]
   priv entry : String
   priv sources : Array[(String, String)]
+  priv mut verification_cutoff : (Int32, MMError)?
 }
 
 ///|

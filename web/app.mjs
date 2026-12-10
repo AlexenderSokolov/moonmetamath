@@ -1,5 +1,5 @@
 import { readTheorems } from './theorems.mjs';
-import { createNotebook, restoreNotebook } from './notebook.mjs';
+import { createNotebook, createRepairNotebook, restoreNotebook } from './notebook.mjs';
 import { advanceRepairHistory, renderRepair, renderRepairBase, renderRepairSettings, startRepairHistory } from './repair.mjs';
 import { recoverOverlappingCandidates } from './repair-candidates.mjs';
 import { registerCCheckExport } from './c-check.mjs';
@@ -13,7 +13,9 @@ const $ = (id) => document.getElementById(id);
 const state = {
   busy: false, taskId: 0,
   db: null, bundle: null, uploaded: [], theorems: [], theoremOffset: 0, theoremMatches: 0, target: null,
+  databaseLimits: null, sessionLimits: null,
   session: null, view: null, events: [], repair: null, mode: 'construct', replay: null, position: 0,
+  importReadTask: null, repairRestoreEpoch: null,
   rules: [], rule: null, ruleOffset: 0, ruleTotal: 0, hasLocalSave: false,
 };
 const LOCAL_SAVE_KEY = 'moonmetamath-work-schema1';
@@ -21,6 +23,7 @@ const LOCAL_SAVE_LIMIT = 2 * 1024 * 1024;
 const FILE_SAVE_LIMIT = 128 * 1024 * 1024;
 const RULE_PAGE_SIZE = 20;
 const THEOREM_PAGE_SIZE = 100;
+const currentLimits = () => ({ max_operations: Number($('operation-budget').value) });
 
 function notice(message, info = false) {
   $('notice-content').textContent = message;
@@ -38,7 +41,7 @@ function resetHandles() {
 }
 
 const workers = createWorkerManager({
-  getBudget: () => Number($('operation-budget').value),
+  getBudget: () => currentLimits().max_operations,
   onInvalidate: resetHandles,
   onActiveError: (error) => notice(error.message),
 });
@@ -57,7 +60,7 @@ async function task(label, action) {
   $('activity').classList.add('busy');
   renderControls();
   try { await action(epoch); }
-  catch (error) { if (epoch === workers.epoch) notice(error.message || String(error)); }
+  catch (error) { if (taskId === state.taskId && epoch === workers.epoch) notice(error.message || String(error)); }
   finally {
     if (taskId !== state.taskId) return;
     state.busy = false;
@@ -95,6 +98,8 @@ function renderControls() {
   $('rules-prev').disabled = busy || !active || state.ruleOffset === 0;
   $('rules-next').disabled = busy || !active || state.ruleOffset + state.rules.length >= state.ruleTotal;
   $('save-work').disabled = busy || !construct || !state.bundle;
+  $('save-repair').hidden = repair?.state !== 'open';
+  $('save-repair').disabled = busy || !construct || !state.bundle;
   $('import-work').disabled = busy;
   $('import-work').parentElement.classList.toggle('disabled', busy);
   $('restore-last').disabled = busy || !state.hasLocalSave;
@@ -205,14 +210,15 @@ async function refreshList() {
 
 async function prepareTarget(client, database, theorem, epoch, { ignoreFilters = false } = {}) {
   let session = null;
+  const limits = currentLimits();
   try {
-    const started = await requestClient(client, 'start', { database_id: database, target_label: theorem.label });
+    const started = await requestClient(client, 'start', { database_id: database, target_label: theorem.label, limits });
     session = started.data.session_id;
     const rules = await requestClient(client, 'rules', { database_id: database, target_label: theorem.label,
       query: ignoreFilters ? '' : $('rule-query').value.trim(),
       typecode: ignoreFilters ? '' : $('rule-typecode').value.trim(), offset: 0, limit: RULE_PAGE_SIZE });
     requireCurrent(epoch, client);
-    return { session, view: started.data.view, rules: rules.data };
+    return { session, view: started.data.view, rules: rules.data, limits };
   } catch (error) {
     await release(client, session);
     throw error;
@@ -222,6 +228,7 @@ async function prepareTarget(client, database, theorem, epoch, { ignoreFilters =
 function commitTarget(theorem, prepared) {
   state.target = theorem;
   state.session = prepared?.session || null;
+  state.sessionLimits = prepared?.limits ?? null;
   state.repair = null;
   state.view = prepared?.view || null;
   state.events = [];
@@ -251,16 +258,18 @@ async function selectTarget(theorem) {
 
 async function loadBundle(bundle) {
   const epoch = workers.epoch;
+  const limits = currentLimits();
   await workers.runAtomicSwap(epoch, async (candidate, call) => {
-    const loaded = await call('load', { entry: bundle.entry, sources: bundle.sources });
+    const loaded = await call('load', { ...bundle, limits });
     const database = loaded.data.database_id;
-    const verified = await call('verify', { database_id: database });
+    const verified = await call('verify', { database_id: database, limits });
     const listed = await readTheorems(call, database);
     const theorem = listed.data.theorems[0] || null;
     const prepared = theorem ? await prepareTarget(candidate, database, theorem, epoch, { ignoreFilters: true }) : null;
     return { loaded, database, verified, listed, theorem, prepared };
   }, ({ loaded, database, verified, listed, theorem, prepared }) => {
     state.db = database;
+    state.databaseLimits = limits;
     state.bundle = bundle;
     state.theorems = listed.data.theorems;
     $('database-info').textContent = `${bundle.entry} · ${bundle.sources.length} 个源文件 · ${loaded.data.declaration_count} 条声明`;
@@ -325,6 +334,7 @@ function inspectLocalSave() {
 
 async function restoreWork(document, epoch) {
   if (epoch !== workers.epoch) return;
+  if (document?.schema_version === 2) state.repairRestoreEpoch = epoch;
   // Commit only a completely verified/replayed candidate; failed imports never
   // replace the active Worker or its opaque handles and confirmed state.
   await workers.runAtomicSwap(epoch, async (candidate, call) => {
@@ -336,7 +346,9 @@ async function restoreWork(document, epoch) {
     state.bundle = restored.bundle;
     state.db = restored.database_id;
     state.session = restored.session_id;
-    state.repair = null;
+    state.repair = restored.repair ?? null;
+    state.databaseLimits = state.repair?.journal.preparation.database ?? currentLimits();
+    state.sessionLimits = state.repair?.journal.preparation.session ?? currentLimits();
     state.view = restored.view;
     state.events = restored.events;
     state.theorems = restored.theorems;
@@ -354,9 +366,25 @@ async function restoreWork(document, epoch) {
     revealTargetPage();
     renderTheorems();
     renderRules();
+    if (state.repair) {
+      const { start } = state.repair.journal;
+      $('repair-mode').value = start.mode;
+      if (start.mode === 'paired_search') {
+        $('repair-selection').value = start.selection;
+        $('repair-path-limit').value = String(start.path_limit);
+      }
+      $('repair-overlap').checked = false;
+    }
     setMode('construct');
-    notice(`已重新验证并恢复 ${state.events.length} 步${state.view.state === 'complete' ? '，完成状态已再次检查' : '，可继续构造'}。`, true);
-  }, { cancelMessage: '恢复已取消。' });
+    if (state.repair) {
+      fillRepairCandidates([]);
+      notice('已重新验证并恢复修复进度，可继续试执行。', true);
+    } else {
+      notice(`已重新验证并恢复 ${state.events.length} 步${state.view.state === 'complete' ? '，完成状态已再次检查' : '，可继续构造'}。`, true);
+    }
+  }, { cancelMessage: '恢复已取消。' }).finally(() => {
+    if (state.repairRestoreEpoch === epoch) state.repairRestoreEpoch = null;
+  });
   // Rule browsing is supplementary. A later lookup error cannot turn a
   // successfully committed restore into an apparently failed atomic restore.
   try { await searchRules(); }
@@ -417,7 +445,10 @@ $('load-upload').addEventListener('click', () => task('读取已选择的文件�
   await loadBundle({ entry: $('entry').value, sources });
 }));
 $('verify').addEventListener('click', () => task('按声明次序验证数据库…', async () => {
-  const response = await request('verify', { database_id: state.db });
+  const limits = currentLimits();
+  const response = await request('verify', { database_id: state.db, limits });
+  // A smaller recheck preserves proofs already verified with a larger budget.
+  if (limits.max_operations > state.databaseLimits.max_operations) state.databaseLimits = limits;
   renderReport(response);
   await refreshList();
   renderCurrentView();
@@ -457,9 +488,10 @@ $('new-goal-form').addEventListener('submit', (event) => {
     if (!new_label || !goalText) throw new Error('请填写新目标标签和目标表达式。');
     const client = workers.active, previousSession = state.session, previousDatabase = state.db;
     const previousRepair = state.repair?.data.repair_id;
+    const limits = currentLimits();
     let created = null, prepared = null, committed = false;
     try {
-      const response = await requestClient(client, 'create_goal', { database_id: previousDatabase, context_label: state.target.label, new_label, goal: goalText.split(/\s+/), include_report: true });
+      const response = await requestClient(client, 'create_goal', { database_id: previousDatabase, context_label: state.target.label, new_label, goal: goalText.split(/\s+/), include_report: true, limits });
       created = response.data;
       const report = validateGoalReport(created.report);
       const listed = await readTheorems((op, fields) => requestClient(client, op, fields), created.database_id);
@@ -469,6 +501,7 @@ $('new-goal-form').addEventListener('submit', (event) => {
       requireCurrent(epoch, client);
       state.bundle = { entry: created.entry, sources: created.sources.map(({ source_id, text }) => ({ source_id, text })) };
       state.db = created.database_id;
+      state.databaseLimits = limits;
       state.theorems = listed.data.theorems;
       commitTarget(target, prepared);
       committed = true;
@@ -498,19 +531,34 @@ $('save-work').addEventListener('click', () => task('保存源文件与当前动
   inspectLocalSave();
   notice(message, true);
 }));
+$('save-repair').addEventListener('click', () => task('保存修复进度…', async (epoch) => {
+  const saved = await createRepairNotebook({ bundle: state.bundle, target_label: state.target.label,
+    actions: state.events.map(({ label }) => ({ operation: 'apply_label', label })), completed: false }, state.repair);
+  if (epoch !== workers.epoch) return;
+  download(JSON.stringify(saved), `${state.target.label}-repair.json`, 'application/json');
+  notice('已生成修复进度文件。使用「导入工作文件」继续修复。', true);
+}));
 $('import-work').addEventListener('change', () => {
   const file = $('import-work').files[0];
   if (!file) return;
   task('在独立内核中验证并恢复工作…', async (epoch) => {
+    const taskId = state.taskId;
     try {
       if (file.size > FILE_SAVE_LIMIT) throw new Error('工作文件超过 128 MiB 限制。当前工作已保留。');
+      state.importReadTask = taskId;
       const text = await file.text();
-      if (epoch !== workers.epoch) return;
+      if (taskId !== state.taskId || epoch !== workers.epoch) return;
+      state.importReadTask = null;
       let document;
       try { document = JSON.parse(text); }
       catch { throw new Error('工作文件不是有效的 JSON。当前工作已保留。'); }
       await restoreWork(document, epoch);
-    } finally { $('import-work').value = ''; }
+    } finally {
+      if (taskId === state.taskId) {
+        state.importReadTask = null;
+        $('import-work').value = '';
+      }
+    }
   });
 });
 $('restore-last').addEventListener('click', () => task('重新验证本机上次保存…', async (epoch) => {
@@ -555,13 +603,17 @@ function fillRepairCandidates(candidates) {
 async function startRepair() {
   const labels = state.events.map(event => event.label);
   const mode = $('repair-mode').value;
-  const response = await request('repair_start', {
-    mode, database_id: state.db, target_label: state.target.label, initial_labels: labels,
+  const start = {
+    mode, limits: currentLimits(),
     ...(mode === 'paired_search' ? {
       selection: $('repair-selection').value, path_limit: Number($('repair-path-limit').value),
     } : {}),
+  };
+  const response = await request('repair_start', {
+    ...start, database_id: state.db, target_label: state.target.label, initial_labels: labels,
   });
-  state.repair = startRepairHistory(response.data, labels);
+  const preparation = { database: state.databaseLimits, session: state.sessionLimits };
+  state.repair = { ...startRepairHistory(response.data, labels), journal: { preparation, start, rounds: [] } };
   $('repair-overlap').checked = false;
   fillRepairCandidates([]);
   clearPreview();
@@ -602,11 +654,13 @@ $('repair-form').addEventListener('submit', event => {
     }
     const recovery = paired && $('repair-overlap').checked && recoverOverlappingCandidates(proposals, previous.data.paths);
     const candidates = recovery ? [proposals[recovery.kept_index]] : proposals;
+    const round = { expected_round: previous.data.next_round, candidates };
     const response = await request('repair_try', {
-      repair_id: previous.data.repair_id, expected_round: previous.data.next_round, candidates,
+      ...round, repair_id: previous.data.repair_id,
     });
     $('repair-overlap').checked = false;
-    state.repair = advanceRepairHistory(previous, response.data, candidates, recovery);
+    state.repair = { ...advanceRepairHistory(previous, response.data, candidates, recovery),
+      journal: { ...previous.journal, rounds: [...previous.journal.rounds, round] } };
     if (previous.planning?.candidates.length) fillRepairCandidates([]);
     renderCurrentView();
   });
@@ -641,13 +695,23 @@ $('replay-position').addEventListener('input', () => { state.position = Number($
 $('replay-prev').addEventListener('click', () => { if (state.position > 0) { state.position -= 1; renderReplay(); } });
 $('replay-next').addEventListener('click', () => { if (state.position < state.replay.events.length) { state.position += 1; renderReplay(); } });
 $('cancel').addEventListener('click', () => {
-  workers.invalidate(new Error('已取消：活动及恢复工作线程已终止。显示的只是最后确认视图；请重新加载数据库或恢复保存文件。'));
+  const readingFile = state.importReadTask === state.taskId;
+  if (readingFile) {
+    state.importReadTask = null;
+    $('import-work').value = '';
+  }
+  const preserved = readingFile || (state.repairRestoreEpoch === workers.epoch &&
+    workers.cancelCandidate(new Error('恢复已取消。')));
+  if (!preserved) {
+    workers.invalidate(new Error('已取消：活动及恢复工作线程已终止。显示的只是最后确认视图；请重新加载数据库或恢复保存文件。'));
+  }
   state.taskId += 1;
   state.busy = false;
   renderControls();
   $('activity').classList.remove('busy');
-  $('activity').textContent = '已取消 · 原数据库与会话句柄已失效';
-  notice('已终止活动及恢复工作线程。最后确认视图保留为只读；继续操作须重新加载数据库或恢复保存文件。', true);
+  $('activity').textContent = preserved ? '就绪' : '已取消 · 原数据库与会话句柄已失效';
+  notice(preserved ? '已取消导入，当前工作已保留。' :
+    '已终止活动及恢复工作线程。最后确认视图保留为只读；继续操作须重新加载数据库或恢复保存文件。', true);
 });
 
 inspectLocalSave();

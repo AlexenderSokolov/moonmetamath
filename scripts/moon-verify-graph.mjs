@@ -203,18 +203,25 @@ export async function scanGraph(snapshot, manifest, runtime, target, focus) {
 }
 
 export function changedContracts(oldRun, scan, contracts) {
-  if (!oldRun) return { affected: contracts.map(x => x.id), reasons: ['initial_verification'] };
+  const affected = contracts.map(contract => contract.id);
+  if (!oldRun) return { affected, reasons: ['initial_verification'] };
+  if (!oldRun.target) return { affected, reasons: ['baseline_target_missing'] };
+  if (oldRun.target !== scan.target) return { affected, reasons: ['target_changed'] };
   const before = oldRun.graph, after = scan.graph;
-  if (oldRun.contracts_sha256 !== scan.contracts_sha256) return { affected: contracts.map(x => x.id), reasons: ['contracts_changed'] };
+  if (oldRun.contracts_sha256 !== scan.contracts_sha256) return { affected, reasons: ['contracts_changed'] };
   if (before.status !== 'extracted' || after.status !== 'extracted' || before.scope !== after.scope) {
-    return { affected: contracts.map(x => x.id), reasons: ['analysis_incomplete'] };
+    return { affected, reasons: ['analysis_incomplete'] };
+  }
+  // A focused scan follows callers and may omit the functions they depend on.
+  if (after.scope !== 'module' && scan.changed_files.length > 0) {
+    return { affected, reasons: ['source_changed_in_focused_scan'] };
   }
   const ids = [...new Set([...Object.keys(before.symbols), ...Object.keys(after.symbols)])];
   const changed = new Set(ids.filter(id => before.symbols[id]?.sha256 !== after.symbols[id]?.sha256));
   const outside = new Set([...Object.keys(before.outside_sha256), ...Object.keys(after.outside_sha256)]);
   if ([...outside].some(file => before.outside_sha256[file] !== after.outside_sha256[file]) ||
       scan.changed_files.some(file => !outside.has(file))) {
-    return { affected: contracts.map(x => x.id), reasons: ['change_outside_known_functions'] };
+    return { affected, reasons: ['change_outside_known_functions'] };
   }
   const beforeEdges = new Set(before.calls.map(edge => `${edge.caller}\u0000${edge.callee}`));
   const afterEdges = new Set(after.calls.map(edge => `${edge.caller}\u0000${edge.callee}`));

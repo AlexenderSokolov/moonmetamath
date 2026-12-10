@@ -111,7 +111,7 @@ JavaScript 构建产物额外导出 `create_dispatcher()`，每次返回拥有�
 
 两条候选共享 1,024 次执行器调用。若预算足以让两条都开始，内核为第二条保留回退和一次新尝试所需的额度。首条完成时保存该结果，第二条有额度仍执行。完成时按提交顺序选择可导出的候选。未完成时按指定顺序保留不同的成功标签历史，最多 `path_limit` 条。全部预检完成后才改变轮次和预算。
 
-`rules_exact` 复用动作执行时的上下文检查。目标、未来规则、失活假设和未知标签进入 `missing`。上下文含未验证前置定理时，查询返回 `UnverifiedPrefix`。可见规则描述超出返回字节额度的标签进入 `oversized`。非空查询的 `mandatory` 为已请求的目标必需假设。空查询返回有界的目标必需假设标签。
+`rules_exact` 复用动作执行时的上下文检查。目标、未来规则、失活假设和未知标签进入 `missing`。首条阻断的未验证前置定理位于验证因额度中止的位置或其后时，返回原资源诊断及 `resource_limit`。较早的未验证前置定理仍返回 `UnverifiedPrefix`。可见规则描述超出返回字节额度的标签进入 `oversized`。非空查询的 `mandatory` 为已请求的目标必需假设。空查询返回有界的目标必需假设标签。
 
 ### 目标导向规划
 
@@ -214,6 +214,8 @@ const restored = await restoreNotebook(document, isolatedRequest);
 恢复时先核对源文本 SHA-256，再在**新建且隔离**的核心/Worker 中执行 `load → verify → theorems → start → apply_label...`。`isolatedRequest` 是接收 `{operation, ...fields}` 并异步返回完整 schema 1 响应的函数；宿主补齐公共字段。verify 可报告 valid/incomplete/invalid；选定目标前缀是否可信仍由原生 start 决定。只有 `completed: true` 才额外调用 finish，且必须再次得到有效完成；完成状态以此次 finish 结果为准。返回 bundle、实际句柄、view、events、theorems、report 和 target。
 
 调用者须在恢复全部成功后才采用返回的新内核，失败时保留当前工作。浏览器按此方式隔离候选 Worker；主动保存时至多 2 MiB 的文档另存本机上次保存，不自动上传，不自动持续保存。文件恢复和本机恢复均重新验证/重放。
+
+工作台的「保存修复进度」下载 `{schema_version: 2, work, repair}`。其中 `work` 是修复前的 v1 手工前缀，`repair` 保存数据库和手工会话的准备额度、修复启动参数、实际受理的 `repair_try` 请求和末状态 SHA-256。导入时使用保存的额度在同一候选 Worker 中恢复前缀，再执行 `repair_start` 和原请求序列。账本、保留路径、检查点和确认的标签由重新执行得到，摘要一致才接续修复。普通工作文件和本机保存继续使用 v1。
 
 ## 额度与取消
 

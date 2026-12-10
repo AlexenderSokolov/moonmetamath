@@ -42,6 +42,40 @@ test('CLI replay and session use a legal target prefix despite later unfinished 
  const future=cli(['replay',fixture,'--theorem','th2']);assert.notEqual(future.status,0);assert.notEqual(future.json.outcome,'valid');
 });
 
+test('target CLI reports a prefix budget cutoff without hiding other proof failures', () => {
+  const bounded = join(dir, 'bounded-prefix.mm');
+  const mixed = join(dir, 'mixed-prefix.mm');
+  const actions = join(dir, 'bounded-prefix-actions.json');
+  const declarations = '$c |- a $. ax $a |- a $.\n';
+  const theorems = 'pre $p |- a $= ax $. target $p |- a $= pre $. tail $p |- a $= ax $.\n';
+  writeFileSync(bounded, declarations + theorems);
+  writeFileSync(mixed, declarations + 'pending $p |- a $= ? $.\n' + theorems);
+  writeFileSync(actions, JSON.stringify([{ operation: 'apply_label', label: 'pre' }]));
+
+  const targetCommands = [
+    ['rules'], ['replay'], ['session', '--actions', actions], ['repair', '--goal-directed', '--plan-only'],
+  ];
+  assert.equal(cli(['verify', mixed, '--max-operations', '0']).json.outcome, 'resource_limit');
+  assert.equal(cli(['verify', bounded, '--max-operations', '2']).json.outcome, 'resource_limit');
+  for (const [operation, ...options] of targetCommands) {
+    const run = (file, budget) => cli([operation, file, '--theorem', 'target', '--max-operations', budget, ...options]);
+    const limited = run(bounded, '0');
+    assert.equal(limited.status, 5, limited.stdout + limited.stderr);
+    assert.equal(limited.json.outcome, 'resource_limit');
+    assert.equal(limited.json.diagnostics[0].code, 'ResourceLimit');
+    assert.match(limited.json.diagnostics[0].message, /^pre:/);
+
+    const unfinished = run(mixed, '0');
+    assert.equal(unfinished.status, 2, unfinished.stdout + unfinished.stderr);
+    assert.equal(unfinished.json.diagnostics[0].code, 'UnverifiedPrefix');
+    assert.match(unfinished.json.diagnostics[0].message, /pending/);
+
+    const laterCutoff = run(bounded, '2');
+    assert.equal(laterCutoff.status, 0, laterCutoff.stdout + laterCutoff.stderr);
+    assert.equal(laterCutoff.json.status, 'ok');
+  }
+});
+
 test('load resource and missing-source errors retain their distinct host exit codes',async()=>{
  const client=await coreClient();client({operation:'reset'});
  const limited=client({operation:'load',entry:'small.mm',sources:[{source_id:'small.mm',text:'$c a $.'}],limits:{max_file_bytes:1}});

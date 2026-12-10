@@ -4,6 +4,17 @@ import { resolve } from 'node:path';
 
 const downloads = resolve(process.env.MOONMETAMATH_BROWSER_OUT || 'artifacts/browser-v03', 'downloads');
 
+async function submitPairedRound(page, candidates) {
+  for (const [index, candidate] of candidates.entries()) {
+    const slot = index + 1;
+    await page.locator(`#repair-path-${slot}`).selectOption(candidate.path_id);
+    await page.locator(`#repair-base-${slot}`).selectOption(candidate.base);
+    await page.locator(`#repair-labels-${slot}`).fill(candidate.labels.join(' '));
+  }
+  if (candidates.length === 1) await page.locator('#repair-labels-2').fill('');
+  await page.locator('#repair-submit').click();
+}
+
 test('repair explains a skipped replay and a skipped sibling using native results', async ({ page }) => {
   await page.goto(process.env.MOONMM_WEB_URL || '/web/');
   await expect(page.locator('#restart')).toBeEnabled({ timeout: 30000 });
@@ -109,26 +120,17 @@ test('repair: paired workbench follows the frozen plan, restores a held path and
   await page.locator('#repair-path-limit').selectOption('1');
   await page.getByRole('button', { name: '开启修复' }).click();
 
-  async function submit(round) {
-    for (const [index, candidate] of round.candidates.entries()) {
-      const slot = index + 1;
-      await page.locator(`#repair-path-${slot}`).selectOption(candidate.path_id);
-      await page.locator(`#repair-base-${slot}`).selectOption(candidate.base);
-      await page.locator(`#repair-labels-${slot}`).fill(candidate.labels.join(' '));
-    }
-    await page.locator('#repair-submit').click();
-  }
-  await submit(plan.rounds[0]);
+  await submitPairedRound(page, plan.rounds[0].candidates);
   await expect(page.locator('#repair-attempts')).toContainText('已按排序保留 1 条路径');
   await expect(page.locator('#repair-paths article')).toHaveCount(1);
   await page.getByRole('button', { name: '返回手动构造' }).click();
   await page.locator('#repair-path-limit').selectOption(String(plan.path_limit));
   await page.getByRole('button', { name: '开启修复' }).click();
 
-  await submit(plan.rounds[0]);
+  await submitPairedRound(page, plan.rounds[0].candidates);
   await expect(page.locator('#repair-paths article')).toHaveCount(2);
   await expect(page.locator('[data-repair-path="p1-1"]')).toContainText('t a');
-  await submit(plan.rounds[1]);
+  await submitPairedRound(page, plan.rounds[1].candidates);
   const held = page.locator('[data-repair-path="p2-hold-1"]');
   await expect(held).toContainText('沿用 p1-1');
   await held.getByText('已确认的动作', { exact: true }).click();
@@ -138,7 +140,7 @@ test('repair: paired workbench follows the frozen plan, restores a held path and
   await expect(page.locator('#repair-attempts')).toContainText('期望 t b');
   await expect(page.locator('#repair-attempts')).toContainText('实际 t a');
 
-  await submit(plan.rounds[2]);
+  await submitPairedRound(page, plan.rounds[2].candidates);
   await expect(page.locator('#repair-status')).toContainText('已得到原生候选');
   await expect(page.locator('#repair-status')).toContainText('已用 8 / 1024 次执行');
   await expect(page.locator('#repair-attempts li').nth(1)).toContainText('已选中');
@@ -164,6 +166,89 @@ test('repair: paired workbench follows the frozen plan, restores a held path and
   await expect(page.locator('#step-count')).toHaveText('3 步已确认');
   await expect(page.locator('#stack')).toContainText('t c');
   await expect(page.locator('#export')).toBeEnabled();
+});
+
+test('repair progress saves both paths and resumes an independently exportable proof', async ({ page }) => {
+  const plan = JSON.parse(await readFile(resolve('examples/repair/paired-plan.json'), 'utf8'));
+  await page.goto(process.env.MOONMM_WEB_URL || '/web/');
+  await expect(page.locator('#restart')).toBeEnabled({ timeout: 30000 });
+  await page.locator('.upload > summary').click();
+  await page.locator('#files').setInputFiles(resolve('examples/repair/paired-workbench.mm'));
+  await page.locator('#load-upload').click();
+  await expect(page.locator('#target-label')).toHaveText('target');
+  await page.locator('#operation-budget').selectOption('100000000');
+  await page.locator('#repair-mode').selectOption(plan.mode);
+  await page.locator('#repair-selection').selectOption(plan.selection);
+  await page.locator('#repair-path-limit').selectOption('2');
+  await page.locator('#repair-start').click();
+  await submitPairedRound(page, plan.rounds[0].candidates);
+  await expect(page.locator('#repair-paths article')).toHaveCount(2);
+  await submitPairedRound(page, plan.rounds[1].candidates);
+  await expect(page.locator('#repair-status')).toContainText('已用 5 / 1024 次执行');
+
+  const save = page.getByRole('button', { name: '保存修复进度' });
+  await expect(save).toBeEnabled({ timeout: 2000 });
+  await mkdir(downloads, { recursive: true });
+  const checkpointFile = resolve(downloads, 'browser-repair-progress.json');
+  const saveEvent = page.waitForEvent('download');
+  await save.click();
+  await (await saveEvent).saveAs(checkpointFile);
+  const checkpoint = JSON.parse(await readFile(checkpointFile, 'utf8'));
+  expect(checkpoint.schema_version).toBe(2);
+  expect(checkpoint.work.schema_version).toBe(1);
+  expect(checkpoint.repair.preparation).toEqual({
+    database: { max_operations: 10000000 }, session: { max_operations: 10000000 },
+  });
+  expect(checkpoint.repair.start.limits).toEqual({ max_operations: 100000000 });
+  expect(checkpoint.repair.rounds.map(round => round.candidates)).toEqual(plan.rounds.slice(0, 2).map(round => round.candidates));
+
+  async function finishFromSecondary(name) {
+    await submitPairedRound(page, [plan.rounds[2].candidates[1]]);
+    await expect(page.locator('#repair-status')).toContainText('已得到原生候选');
+    const download = page.waitForEvent('download');
+    await page.locator('#export-label').fill('browser-resumed-result');
+    await page.locator('#export').click();
+    const output = resolve(downloads, name);
+    await (await download).saveAs(output);
+    return readFile(output);
+  }
+
+  const uninterrupted = await finishFromSecondary('browser-repair-uninterrupted-proof.mm');
+  const tampered = structuredClone(checkpoint);
+  tampered.repair.state_sha256 = '0'.repeat(64);
+  await page.locator('#import-work').setInputFiles({
+    name: 'unmatched-repair.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(tampered)),
+  });
+  await expect(page.locator('#notice-content')).toContainText('修复状态与保存时不一致');
+  await expect(page.locator('#repair-status')).toContainText('已得到原生候选');
+  await expect(page.locator('#export')).toBeEnabled();
+
+  await page.evaluate(() => {
+    const read = File.prototype.text;
+    File.prototype.text = function () {
+      if (this.name !== 'delayed-repair.json') return read.call(this);
+      return new Promise(resolve => { window.finishRepairRead = () => resolve(read.call(this)); });
+    };
+  });
+  await page.locator('#import-work').setInputFiles({
+    name: 'delayed-repair.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(checkpoint)),
+  });
+  await page.waitForFunction(() => typeof window.finishRepairRead === 'function');
+  await page.locator('#cancel').click();
+  await page.evaluate(() => window.finishRepairRead());
+  await expect(page.locator('#notice-content')).toContainText('已取消导入，当前工作已保留');
+  await expect(page.locator('#repair-status')).toContainText('已得到原生候选');
+  await expect(page.locator('#export')).toBeEnabled();
+
+  await page.reload();
+  await expect(page.locator('#restart')).toBeEnabled({ timeout: 30000 });
+  await expect(page.locator('#operation-budget')).toHaveValue('10000000');
+  await page.locator('#import-work').setInputFiles(checkpointFile);
+  await expect(page.locator('#repair-status')).toContainText('已用 5 / 1024 次执行');
+  await expect(page.locator('#repair-paths article')).toHaveCount(2);
+  await expect(page.locator('[data-repair-path="p2-hold-1"]')).toBeVisible();
+  const resumed = await finishFromSecondary('browser-repair-resumed-proof.mm');
+  expect(resumed).toEqual(uninterrupted);
 });
 
 test('repair: goal_plan subgoal actions inspect exact rules and append labels end-to-end', async ({ page }) => {
