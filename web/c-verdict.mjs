@@ -7,7 +7,9 @@ export function classifyC(stdout, stderr, exitCode, error, { requireProof = fals
   const errors = lines.filter(line => /\?Error|\?Fatal/i.test(line));
   if (errors.length) return { status: 'invalid', evidence: errors };
   if (exitCode !== 0) return { status: 'error', evidence: [`process exit ${exitCode}`] };
-  const incomplete = lines.filter(line => /\??Warning.*(?:incomplete|unproved|not proved)|proof.*(?:incomplete|not complete)|has not been proved/i.test(line));
+  const finalLineWarning = /^\?Warning: the last line in file "[^"]+" is incomplete\.$/;
+  const incomplete = lines.filter(line => !finalLineWarning.test(line) &&
+    /\??Warning.*(?:incomplete|unproved|not proved)|proof.*(?:incomplete|not complete)|has not been proved/i.test(line));
   if (incomplete.length) return { status: 'incomplete', evidence: incomplete };
   if (requireProof) {
     const verifiedAt = stdout.search(/^MM>[ \t]*verify proof \*[ \t]*\r?$/im);

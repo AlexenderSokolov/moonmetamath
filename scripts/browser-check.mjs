@@ -43,6 +43,9 @@ try {
   const paired = join(out, 'downloads/browser-paired-repair-proof.mm');
   const pairedIndependent = await verify(paired, join(out, 'paired-independent'), 'metamath-exe', { requireProof: true });
   assert.equal(pairedIndependent.status, 'valid', 'Downloaded browser paired proof rejected by independent verifier');
+  const resumed = join(out, 'downloads/browser-repair-resumed-proof.mm');
+  const resumedIndependent = await verify(resumed, join(out, 'resumed-independent'), 'metamath-exe', { requireProof: true });
+  assert.equal(resumedIndependent.status, 'valid', 'Resumed browser repair rejected by independent verifier');
   const receipt = {
     schema_version: 1, kind: 'automated-browser', target: remote || 'local', started, finished: new Date().toISOString(),
     assets, checks, results: relative(root, reportPath), results_sha256: digest(bytes),
@@ -51,6 +54,8 @@ try {
     repair_independent_result: relative(root, join(out, 'repair-independent/result.json')),
     paired_download: relative(root, paired),
     paired_independent_result: relative(root, join(out, 'paired-independent/result.json')),
+    resumed_download: relative(root, resumed),
+    resumed_independent_result: relative(root, join(out, 'resumed-independent/result.json')),
   };
   writeFileSync(join(out, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
 } catch (error) { failure = error.message; process.exitCode = 1; }

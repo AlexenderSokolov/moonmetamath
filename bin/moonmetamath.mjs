@@ -370,8 +370,8 @@ if (isMainThread && args[0] === 'stdio') {
               const verification = result;
               result = await runRepair(client, database_id, file, opts, budget, repairPlan);
               if (opts['--goal-directed'] && verification.outcome === 'resource_limit' &&
-                  result.operation === 'repair_start' && result.diagnostics.some(item => item.code === 'UnverifiedPrefix')) {
-                result = { ...result, outcome: 'resource_limit',
+                  result.operation === 'repair_start' && result.outcome === 'resource_limit') {
+                result = { ...result,
                   repair_context: { verification: { data: verification.data, diagnostics: verification.diagnostics } } };
               }
             } else {

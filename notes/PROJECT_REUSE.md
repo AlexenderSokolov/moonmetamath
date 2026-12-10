@@ -1,5 +1,14 @@
 # MoonMetamath 实现与复用卡片
 
+## 2026-12-10 判定修复与断点恢复
+
+- **复验和资源诊断。** `scripts/moon-verify-graph.mjs` 在切换目标、旧记录缺目标或聚焦图遇到源码变更时重验全部规约。以跨包返回值 3→4 和 JS→wasm-gc 两条实际 CLI 用例复验。内核记录验证遇到资源上限的声明及诊断，目标入口按实际挡住它的首条前证判定，供文件 CLI 统一返回额度退出码。
+- **独立 C。** `web/c-proof-input.mjs` 和 `web/c-verdict.mjs` 由 Node 和 Web 共用。普通注释和 C 的 include 指令分别处理，末行格式提示留在原始输出。相同候选通过固定源 `9898f5d1` 的 Windows 与 Ubuntu 原生检查器。
+- **浏览器恢复。** `web/notebook.mjs` 的 v2 工作文件保存源和手工前缀、三项操作预算、受理轮次及末状态摘要。候选 Worker 重建状态并验证摘要后切换。浏览器回归从独有次路径续证，恢复与不中断的导出字节一致，独立 C 接受。协议与 v1 兼容入口见 [工作文件](../docs/API.md#工作文件与恢复宿主)。
+- **组合规约。** `pathIsolationWorkload` 在最后一轮前插入只读规划与过期轮次，拒绝后会话一致，后续证明计费 9 次。隔离变体故意移除轮号比较，同一入口检出错误。复验用 `node scripts/check.mjs`、`node scripts/browser-check.mjs` 及 `node scripts/program-verification-evolution.mjs --out <新目录>`。
+
+本地候选来自用户在 2026-12-10 批准的 MoonMetamath 完善计划。困难面板的原生 8/12 和八条定向控制记录分别保留，复现材料在工作区 `.work/moonmetamath-improvements-20261210/research/`。
+
 ## 2026-12-02 0.9.3 核心热路径、目标规划与困难 HOL／NF 修复
 
 - **关键架构经验（大库内存边界）**：在 `MMDecl`（`set.mm` 共 254,647 条声明）上常驻活动假设／不交变量哈希表会导致 512 MiB 甚至 2 GiB 下加载 OOM。改为在 `MMSession` 上惰性构建、`verify_database` 内以单槽 `physical_equal` 跨定理复用、解析器在 `$}` 退出作用域时直接恢复入栈前保存的父不可变快照数组，并共享空数组常量，兼顾 `O(1)` 查表与低驻留堆（`set.mm` 512 MiB `verify` 3/3 通过 48,097/48,097，中位总耗时 10.622 s，中位峰值 RSS 726,584 KiB）。

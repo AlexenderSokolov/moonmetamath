@@ -147,7 +147,7 @@ Web 工作台有两个入口。
 
 两个入口都把原始字节交给同一个 Web Worker，在虚拟文件系统里运行官方 Metamath C WebAssembly。结果标明文件名和来源，可展开「C 检查器原始输出」。证明内容留在浏览器里。HTTPS 或 localhost 还显示证明及实际运行的 Wasm 的 SHA-256。
 
-文件 CLI 使用 `.references/metamath-exe/metamath.exe`（Windows）或 `.references/metamath-exe/metamath`（其他平台）。源码树可用 `node scripts/fixtures.mjs fetch --profile october` 准备固定版本。解包后可将单独取得的官方可执行文件放入同一相对路径。两个入口接收不超过 64 MiB 的自足 ASCII `.mm`。包含 `$[` 的文件须先导出为自足证明。默认限时 120 秒，输出合计最多 1 MiB。浏览器将文件读取和检查计入同一限时，Wasm 内存上限为 512 MiB，超时时终止已启动的检查线程。 [来源和许可](THIRD_PARTY.md#独立官方-c-检查器)
+文件 CLI 使用 `.references/metamath-exe/metamath.exe`（Windows）或 `.references/metamath-exe/metamath`（其他平台）。源码树可用 `node scripts/fixtures.mjs fetch --profile october` 准备固定版本。解包后可将单独取得的官方可执行文件放入同一相对路径。两个入口接收不超过 64 MiB 的自足 ASCII `.mm`。包含实际 `$[ ... $]` 指令或官方 C 特殊 include 标记的文件须先导出为自足证明。普通注释中的 `$[` 可保留。默认限时 120 秒，输出合计最多 1 MiB。浏览器将文件读取和检查计入同一限时，Wasm 内存上限为 512 MiB，超时时终止已启动的检查线程。 [来源和许可](THIRD_PARTY.md#独立官方-c-检查器)
 
 已准备固定 C 源文件并激活 Emscripten 4.0.23 后，可以构建静态站点。`dist/metamath-wasm/` 包含运行代码、Wasm、构建摘要和对应源码归档。部署时将 `artifacts/site/` 作为普通静态目录提供。
 

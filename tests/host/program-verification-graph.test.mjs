@@ -38,6 +38,7 @@ test('semantic impact follows callers of changed functions, including a deleted 
   assert.deepEqual(edits(append).map(claim => claim.id), ['substitution', 'repair', 'paired_search', 'goal_planning']);
   assert.deepEqual(edits(step).map(claim => claim.id), ['substitution', 'repair', 'paired_search']);
   assert.deepEqual(edits(charge).map(claim => claim.id), ['repair', 'paired_search']);
+  assert.deepEqual(edits(plan).map(claim => claim.id), ['paired_search', 'goal_planning']);
   const [only, ...other] = edits(checkpoint, true);
   assert.deepEqual(other, []);
   assert.equal(only.id, 'paired_search');

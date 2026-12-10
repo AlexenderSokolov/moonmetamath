@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promise
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { root } from '../../bin/host.mjs';
-import { getRecord } from '../../bin/repair-search-journal.mjs';
+import { getRecord, putRecord } from '../../bin/repair-search-journal.mjs';
 import { execute } from '../../scripts/moon-verify-source.mjs';
 
 const entry = join(root, 'scripts', 'moon-verify.mjs');
@@ -75,6 +75,75 @@ test('MoonBit tool resolves cross-package homonyms and SCCs, then rechecks a del
   assert.equal(replayed.receipts[0].observed, '2');
   await appendFile(join(violation, 'source', 'consumer', 'api.mbt'), '\n// archive tamper\n');
   await cli(2, 'replay', violation, '--out', join(directory, 'rejected-replay'));
+});
+
+test('a focused scan rechecks a contract after a cross-package callee changes', async () => {
+  const { directory, project, file } = await fixture();
+  const focus = 'consumer/api.mbt#from_base';
+  const before = join(directory, 'scan'), after = join(directory, 'changed-scan');
+  const input = join(directory, 'contracts.json');
+  const baseline = join(directory, 'verified');
+  await writeFile(input, JSON.stringify({
+    schema_version: 1, status: 'reviewed', contracts: [contract('base', 'from_base', 2, '3')],
+  }));
+  await cli(0, 'scan', '--project', project, '--focus', focus, '--out', before);
+  const { graph } = await getRecord(join(before, 'scan.json'));
+  assert.equal(graph.status, 'extracted');
+  assert.deepEqual(graph.checked_symbols, [focus]);
+  await cli(0, 'verify', '--scan', before, '--contracts', input, '--out', baseline);
+  const verified = await getRecord(join(baseline, 'result.json'));
+  assert.equal(verified.status, 'verified');
+  assert.equal(verified.receipts[0].observed, '3');
+
+  const unchanged = join(directory, 'unchanged');
+  await cli(0, 'verify', '--scan', before, '--contracts', input, '--since', baseline, '--out', unchanged);
+  const unchangedRun = await getRecord(join(unchanged, 'result.json'));
+  assert.equal(unchangedRun.status, 'no_affected_contracts');
+  assert.deepEqual(unchangedRun.receipts, []);
+
+  await file('base/value.mbt', 'pub fn same(n : Int) -> Int { n + 2 }\n');
+  await cli(0, 'scan', '--project', project, '--focus', focus, '--out', after);
+  const violation = join(directory, 'violation');
+  await cli(1, 'verify', '--scan', after, '--contracts', input, '--since', baseline, '--out', violation);
+  const result = await getRecord(join(violation, 'result.json'));
+  assert.deepEqual(result.impact, { affected: ['base'], reasons: ['source_changed_in_focused_scan'] });
+  assert.equal(result.receipts[0].observed, '4');
+  const replay = join(directory, 'replay');
+  await cli(0, 'replay', violation, '--out', replay);
+  const replayed = await getRecord(join(replay, 'result.json'));
+  assert.equal(replayed.status, 'reproduced');
+  assert.equal(replayed.receipts[0].observed, '4');
+});
+
+test('incremental verification rechecks contracts across targets and with a targetless baseline', async () => {
+  const { directory, project } = await fixture();
+  const jsScan = join(directory, 'js-scan'), wasmScan = join(directory, 'wasm-scan');
+  const input = join(directory, 'contracts.json');
+  const baseline = join(directory, 'js-verified');
+  await writeFile(input, JSON.stringify({
+    schema_version: 1, status: 'reviewed', contracts: [contract('base', 'from_base', 2, '3')],
+  }));
+  await cli(0, 'scan', '--project', project, '--target', 'js', '--out', jsScan);
+  await cli(0, 'verify', '--scan', jsScan, '--contracts', input, '--out', baseline);
+  await cli(0, 'scan', '--project', project, '--target', 'wasm-gc', '--out', wasmScan);
+  const wasm = join(directory, 'wasm-rechecked');
+  await cli(0, 'verify', '--scan', wasmScan, '--contracts', input, '--since', baseline, '--out', wasm);
+  const result = await getRecord(join(wasm, 'result.json'));
+  assert.equal(result.target, 'wasm-gc');
+  assert.equal(result.status, 'verified');
+  assert.deepEqual(result.impact, { affected: ['base'], reasons: ['target_changed'] });
+  assert.equal(result.receipts[0].observed, '3');
+
+  const oldRun = await getRecord(join(baseline, 'result.json'));
+  const legacy = join(directory, 'targetless-baseline.json');
+  delete oldRun.target;
+  await putRecord(legacy, oldRun);
+  const rechecked = join(directory, 'legacy-rechecked');
+  await cli(0, 'verify', '--scan', jsScan, '--contracts', input, '--since', legacy, '--out', rechecked);
+  const migrated = await getRecord(join(rechecked, 'result.json'));
+  assert.equal(migrated.status, 'verified');
+  assert.deepEqual(migrated.impact, { affected: ['base'], reasons: ['baseline_target_missing'] });
+  assert.equal(migrated.receipts[0].observed, '3');
 });
 
 test('a function passed as a value schedules conservative module tests and a bounded proposal is still a draft', async () => {

@@ -52,6 +52,33 @@ test('formatDiagnostics formats source coordinates or falls back to outcome', ()
   assert.equal(formatDiagnostics({ status: 'error', outcome: 'resource_limit' }), '请求未完成：resource_limit');
 });
 
+test('canceling a candidate swap leaves the active worker available', async () => {
+  const created = [];
+  const manager = createWorkerManager({
+    createWorker: () => {
+      const id = created.length;
+      const worker = makeFakeWorker((message, reply) => {
+        if (id === 0) reply({ schema_version: 1, request_id: message.request_id,
+          operation: message.operation, status: 'ok', data: { usable: true } });
+      });
+      created.push(worker);
+      return worker;
+    },
+  });
+  await manager.runAtomicSwap(manager.epoch, async (_worker, call) => call('load', {}), () => {});
+  const active = manager.active;
+  const restore = manager.runAtomicSwap(manager.epoch, async (_worker, call) => call('load', {}), () => {
+    assert.fail('canceled candidate must not commit');
+  });
+  const rejected = assert.rejects(restore, /canceled/);
+  assert.equal(manager.cancelCandidate(new Error('canceled')), true);
+  await rejected;
+  assert.equal(created[1].terminated, true);
+  assert.equal(manager.active, active);
+  assert.equal(created[0].terminated, false);
+  assert.equal((await manager.request('inspect')).data.usable, true);
+});
+
 test('worker manager isolates failed swaps, checks schema-1 protocol, and cancels via epoch', async () => {
   const created = [];
   let invalidated = 0;
@@ -82,6 +109,8 @@ test('worker manager isolates failed swaps, checks schema-1 protocol, and cancel
   await manager.runAtomicSwap(manager.epoch, async (_candidate, call) => {
     const res = await call('load', { entry: 'a.mm' });
     assert.deepEqual(res.data.limits, { max_operations: 5000 });
+    const saved = await call('repair_start', { limits: { max_operations: 2000 } });
+    assert.deepEqual(saved.data.limits, { max_operations: 2000 });
     return res.data;
   }, result => { committed = result; });
   assert.equal(committed.ok, true);

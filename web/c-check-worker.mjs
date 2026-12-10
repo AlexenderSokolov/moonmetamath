@@ -1,4 +1,5 @@
 import { classifyC } from './c-verdict.mjs';
+import { isStandaloneCProof } from './c-proof-input.mjs';
 
 const distribution = new URL('../dist/metamath-wasm/', import.meta.url);
 const maxOutput = 1024 * 1024;
@@ -30,9 +31,8 @@ async function check(buffer) {
   if (buffer.byteLength > maxProof) return failure('resource_limit', '证明文件超过 64 MiB。');
   const bytes = new Uint8Array(buffer);
   const inputSha256 = await sha256(buffer);
-  const proof = decoder.decode(bytes);
-  if (!proof || /[^\x09\x0a\x0c\x0d\x20-\x7e]/.test(proof) || proof.includes('$[')) {
-    return { ...failure('unsupported', '需要不含 $[ 指令的自足 ASCII .mm。'), inputSha256 };
+  if (!isStandaloneCProof(bytes)) {
+    return { ...failure('unsupported', '需要不含 include 指令或 C 特殊 include 标记的自足 ASCII .mm。'), inputSha256 };
   }
 
   let executableSha256 = null;

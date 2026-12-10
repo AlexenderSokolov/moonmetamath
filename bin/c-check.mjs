@@ -5,6 +5,7 @@ import { mkdtemp, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { verify } from '../scripts/oracle.mjs';
+import { isStandaloneCProof } from '../web/c-proof-input.mjs';
 
 export const maxProofBytes = 64 * 1024 * 1024;
 export const defaultTimeoutMs = 120000;
@@ -55,8 +56,8 @@ export async function checkCProof(bytes, { timeoutMs = defaultTimeoutMs, signal 
   }
   const inputSha256 = digest(bytes);
   if (signal?.aborted) return cCheckFailure('cancelled', 'CHECK_CANCELLED', 'Independent C check cancelled.', inputSha256);
-  if (!bytes.length || /[^\x09\x0a\x0c\x0d\x20-\x7e]/.test(bytes.toString('latin1')) || bytes.includes('$[')) {
-    return cCheckFailure('unsupported', 'EXPECTED_STANDALONE_PROOF', 'Expected a standalone ASCII .mm export without $[ directives.', inputSha256);
+  if (!isStandaloneCProof(bytes)) {
+    return cCheckFailure('unsupported', 'EXPECTED_STANDALONE_PROOF', 'Expected a standalone ASCII .mm without include directives or C include markup.', inputSha256);
   }
 
   let directory;

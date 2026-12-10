@@ -79,7 +79,7 @@ export function createWorkerManager({
     const request_id = `web-${++serial}`;
     return new Promise((resolve, reject) => {
       client.pending.set(request_id, { resolve, reject, operation, epoch });
-      const limits = BUDGETED_OPERATIONS.has(operation) && typeof getBudget === 'function'
+      const limits = BUDGETED_OPERATIONS.has(operation) && fields.limits === undefined && typeof getBudget === 'function'
         ? { limits: { max_operations: getBudget() } } : {};
       client.worker.postMessage({ schema_version: 1, request_id, operation, ...fields, ...limits });
     });
@@ -129,6 +129,15 @@ export function createWorkerManager({
     }
   }
 
+  function cancelCandidate(error) {
+    if (!candidate) return false;
+    const current = candidate;
+    candidate = null;
+    epoch += 1;
+    terminateClient(current, error);
+    return true;
+  }
+
   return {
     get epoch() { return epoch; },
     get active() { return worker; },
@@ -141,5 +150,6 @@ export function createWorkerManager({
     requireCurrent,
     release,
     runAtomicSwap,
+    cancelCandidate,
   };
 }

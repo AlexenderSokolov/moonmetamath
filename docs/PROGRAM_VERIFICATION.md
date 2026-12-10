@@ -28,7 +28,7 @@ node scripts/program-proof.mjs --out artifacts/program-proof-run
 | `proof_step → bounded_substitute → can_append_tokens` | 已用长度在上限内，追加长度非负。保持拼接顺序，恰达上限仍允许，超限保留调用前的证明状态。 | 长度准入有机器证明。顺序、原栈与事件由公共入口及白盒用例核验。 |
 | `repair_try → 候选执行或回退重放 → charge_work` | 先检查剩余额度，再给每次实际执行收费。候选走错或未选中时仍计实耗。 | `can_append_tokens` 证明准入条件。`charge_work` 在 `0 ≤ used ≤ limit`、`0 ≤ amount ≤ limit − used` 下证明结果为 `used + amount`，且仍在 `[used, limit]` 内。测试核对实际调用与计数。 |
 | `repair_try → 标签预检 → 临时会话 → 选中状态` | 目标上下文固定，验证全部标签后再执行。原始状态与试验隔离，只有选中的证明状态可以提交。 | JSONL 测试核对同基线分支、旧轮次、无效标签、失败证据、回退后成功动作和栈。 |
-| `try_paired_repair → paired_checkpoint → run_repair_candidate` | 每条候选使用轮前已保留的父路径和可见规则。检查点属于父路径。两条候选的试执行与重放共享收费。 | 公共 JSONL 对照使用两个长度分别为 1 和 2 的检查点，从第二条回退完成。文件 CLI 走单路径流程，两种导出字节相同并分别由独立 C 检查。 |
+| `try_paired_repair → paired_checkpoint → run_repair_candidate` | 每条候选使用轮前已保留的父路径和可见规则。检查点属于父路径。两条候选的试执行与重放共享收费。规划和拒绝过期轮次均保持会话状态。 | 公共 JSONL 规划从第二条路径的检查点续证。携带第 2 轮提交当前候选收到 `InvalidRepairRound`，`repair_inspect` 保持第 3 轮、已计 5 步及原路径状态。改用第 3 轮提交同组候选后累计 9 步。文件 CLI 走单路径流程，两种导出字节相同并分别由独立 C 检查。 |
 | `rules_exact → exact_rules_json → checked_label` | 目标位于可信前缀，批次最多 32 个标签。活动假设和当前可用的声明沿用执行器的可见性条件。 | 闭域假设、未来规则、自己的目标和未验证声明用固定 JSON 请求检查。宿主另测标签出现在观测和动作白名单中。 |
 | `goal_plan → goal_plan_json → find_goal_proof` | 当前状态与检查点来自同一固定目标。规划保持会话状态，构造出的子证明按必需假设顺序提交给生产执行器。 | 固定目标通过 `goal_plan` 得到 `seed, dup`。规划前后会话相同，普通执行、导出和独立 C 接收相同的目标表达式。 |
 
@@ -51,6 +51,7 @@ node scripts/program-proof.mjs --out artifacts/program-proof-run
 | 长度比较改成严格小于 | 代换、修复、成对搜索、目标规划 | 上限为 3 时，`seed, dup` 无法产生长度恰为 3 的栈表达式。 |
 | 收费少计一次 | 修复、成对搜索 | 成对候选首轮执行三步，但共享收费少于三步。 |
 | 读取第一条路径的检查点来执行第二条 | 成对搜索 | 第二条回退深度错误，无法完成同一目标。 |
+| 移除 `try_paired_repair` 的轮次比较 | 成对搜索 | 使用当前有效候选提交过期轮次，变体接受了应返回 `InvalidRepairRound` 的请求。 |
 
 用下述命令复验单路径到成对搜索的规约演化。它在新产物目录冻结所需 MoonBit 源码、宿主入口和用例，基线与各变体均从同一份源码独立构建。各变体必须由约定的公共输入检出。原始 C 输出、变体诊断和调用影响记录一同保留。
 

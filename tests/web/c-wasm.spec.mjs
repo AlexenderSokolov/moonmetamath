@@ -50,11 +50,23 @@ async function completeExercise(page) {
 test('c-wasm-files: the file picker checks original bytes and shows the C diagnosis', async ({ page }) => {
   await page.goto(workbench);
   const input = await readFile(exercise, 'ascii');
-  const valid = await checkFile(page, 'valid.mm', input.replace('$= ?', '$= wph identity'));
+  const proof = input.replace('$= ?', '$= wph identity');
+  const valid = await checkFile(page, 'valid.mm', proof);
   await expect(status(page)).toHaveText('valid.mm · 独立 C 检查通过');
   await expectIdentity(page, valid);
   await page.locator('#c-check-output summary').click();
   await expect(page.locator('#c-check-raw')).toContainText('All proofs in the database were verified');
+
+  const commented = await checkFile(page, 'commented.mm', '$( The token $[ starts an include outside a comment. $)\n' + proof);
+  await expect(status(page)).toHaveText('commented.mm · 独立 C 检查通过');
+  await expectIdentity(page, commented);
+
+  const noFinalNewline = await checkFile(page, 'no-final-newline.mm', proof.trimEnd());
+  await expect(status(page)).toHaveText('no-final-newline.mm · 独立 C 检查通过');
+  await expectIdentity(page, noFinalNewline);
+  await page.locator('#c-check-output summary').click();
+  await expect(page.locator('#c-check-raw')).toContainText('last line in file "candidate.mm" is incomplete');
+
   const invalid = await checkFile(page, 'invalid.mm', input.replace('$= ?', '$= identity'));
   await expect(status(page)).toHaveText('invalid.mm · 独立 C 检查拒绝了证明');
   await expectIdentity(page, invalid);
