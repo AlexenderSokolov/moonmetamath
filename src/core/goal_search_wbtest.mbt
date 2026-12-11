@@ -14,6 +14,16 @@ fn goal_plan_fixture(text : String, target : String) -> Json {
 }
 
 ///|
+test "goal_alternatives preserves literal order and multiplicity before matching" {
+  let text = "$c t a b $. swapped $a t b a $. repeated $a t a b a $. " +
+    "exact $a t a b $. target $p t a b $= ? $."
+  let search = goal_search(session_fixture(text, "target"))
+  let options = goal_alternatives(search, ["t", "a", "b"], [])
+  assert_eq(options.map(option => option.label), ["exact"])
+  assert_eq(search.rule_checks, 1)
+}
+
+///|
 test "goal_search activates syntax grammar and closed typing hints on HOL corpora without wff" {
   let hol_mini = "$c var type term |- : . |= bool -> ( ) , \\ = T. $. " +
     "$v al be x A B F R S T $. " +
@@ -196,6 +206,169 @@ test "goal_search derives multi-step typing eliminations from active hypotheses"
     fail(plan.stringify())
   }
   assert_eq(candidates.length(), 1)
+}
+
+///|
+test "goal binding prefers a proved shared term and falls back without the fact" {
+  let terms = "$c wff |- ( ) a b z $. $v p q r $. " +
+    "wp $f wff p $. wq $f wff q $. wr $f wff r $. " +
+    "wa $a wff a $. wb $a wff b $. wz $a wff z $. pair $a wff ( p q ) $. "
+  let forward = "${ input $e |- ( ( p q ) r ) $. assoc $a |- ( p ( q r ) ) $. $} "
+  let goal = "${ l $e |- ( p ( a b ) ) $. rgt $e |- ( p ( a b ) ) $. join $a |- ( a b ) $. $} " +
+    "${ hyp $e |- ( ( z a ) b ) $. target $p |- ( a b ) $= ? $. $}"
+  let chosen = [terms + forward + goal, terms + goal].map(text => {
+    let search = goal_search(session_fixture(text, "target"))
+    let rule = search.rules.filter(rule => rule.decl.label == "join")[0]
+    let bindings : Array[Array[(String, Array[String])]] = []
+    goal_complete_bindings(search, rule, [], bindings, [])
+    guard !bindings.is_empty() else { fail("missing fallback") }
+    goal_binding(bindings[0], "p")
+  })
+  assert_eq(chosen[0], Some(["z"]))
+  assert_true(chosen[1] != Some(["z"]))
+}
+
+///|
+test "derived bindings leave room for direct matches from later premises" {
+  let atoms = ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"]
+  let text = [
+    "$c wff |- ( ) first second marker tag goal z " + atoms.join(" ") + " $.",
+    "$v p $. wp $f wff p $. wg $a wff goal $. wz $a wff z $.",
+    atoms.map(atom => "w" + atom + " $a wff " + atom + " $.").join(" "),
+    "${ source $e |- ( marker p tag ) $. transform $a |- ( first p ) $. $}",
+    "first-z $a |- ( first z ) $. second-z $a |- ( second z ) $.",
+    "${ first-premise $e |- ( first p ) $. second-premise $e |- ( second p ) $. join $a |- goal $. $}",
+    "${",
+    atoms
+    .map(atom => "h" + atom + " $e |- ( marker " + atom + " tag ) $.")
+    .join(" "),
+  ].join(" ")
+  let declaration = " target $p |- goal $= ? $. $}"
+  let search = goal_search(
+    session_fixture(text + " hz $e |- ( second z ) $." + declaration, "target"),
+  )
+  assert_eq(
+    find_goal_proof(search, ["|-", "goal"], [], 3, root=true),
+    Some(["wz", "first-z", "hz", "join"]),
+  )
+  let session = session_fixture(text + declaration, "target")
+  for label in ["wz", "first-z", "second-z"] {
+    assert_true(apply_label(session, label) is Ok(_))
+  }
+  assert_eq(
+    find_goal_proof(
+      goal_search(session),
+      ["|-", "goal"],
+      session.stack,
+      3,
+      root=true,
+    ),
+    Some(["join"]),
+  )
+}
+
+///|
+test "forward seed excludes inactive facts and disjoint violations" {
+  let text = "$c wff |- ( ) b $. $v p q r z $. " +
+    "wp $f wff p $. wq $f wff q $. wr $f wff r $. wz $f wff z $. " +
+    "wb $a wff b $. pair $a wff ( p q ) $. " +
+    "${ $d p q $. seed $e |- ( ( p q ) r ) $. assoc $a |- ( p ( q r ) ) $. $} " +
+    "${ outside $e |- ( z ( z b ) ) $. $} " +
+    "${ hyp $e |- ( ( z z ) b ) $. target $p |- ( z b ) $= ? $. $}"
+  let search = goal_search(session_fixture(text, "target"))
+  let forbidden = ["|-", "(", "z", "(", "z", "b", ")", ")"]
+  assert_false(search.solved.contains(expr_key(forbidden)))
+  assert_false(search.binding_facts.contains(forbidden))
+}
+
+///|
+test "derived substitutions that violate the consuming rule do not occupy binding slots" {
+  let variables = ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"]
+  let text = [
+    "$c wff |- ( ) first second marker tag goal safe $. $v p q " +
+    variables.join(" ") +
+    " $.",
+    "wp $f wff p $. wq $f wff q $. wsafe $a wff safe $.",
+    variables
+    .map(variable => "w" + variable + " $f wff " + variable + " $.")
+    .join(" "),
+    "${ source $e |- ( marker p q tag ) $. transform $a |- ( first p q ) $. $}",
+    "first-safe $a |- ( first safe q ) $. second-safe $a |- ( second safe ) $.",
+    "${ $d p q $. first-premise $e |- ( first p q ) $. second-premise $e |- ( second p ) $. join $a |- ( goal q safe ) $. $}",
+    "${",
+    variables
+    .map(variable => {
+      "h" + variable + " $e |- ( marker " + variable + " q tag ) $."
+    })
+    .join(" "),
+    "target $p |- ( goal q safe ) $= ? $. $}",
+  ].join(" ")
+  let search = goal_search(session_fixture(text, "target"))
+  assert_eq(
+    find_goal_proof(
+      search,
+      ["|-", "(", "goal", "q", "safe", ")"],
+      [],
+      3,
+      root=true,
+    ),
+    Some(["wsafe", "wq", "wq", "first-safe", "second-safe", "join"]),
+  )
+}
+
+///|
+test "root short fact prioritizes a guarded path and keeps the fallback usable" {
+  let rules = "$c wff |- ( ) -> truth atom $. $v ph ps $. " +
+    "wph $f wff ph $. wps $f wff ps $. wtruth $a wff truth $. watom $a wff atom $. " +
+    "wimp $a wff ( ph -> ps ) $. truth-proof $a |- truth $. " +
+    "${ guarded-premise $e |- ( truth -> ph ) $. guarded $a |- ph $. $} " +
+    "${ fallback-premise $e |- truth $. fallback $a |- atom $. $} "
+  let goal = "goal $p |- atom $= ? $."
+  let provided = goal_search(
+    session_fixture(rules + "bridge $a |- ( truth -> atom ) $. " + goal, "goal"),
+  )
+  assert_eq(
+    find_goal_proof(provided, ["|-", "atom"], [], 3, root=true),
+    Some(["watom", "bridge", "guarded"]),
+  )
+  let missing = goal_search(session_fixture(rules + goal, "goal"))
+  assert_eq(
+    find_goal_proof(missing, ["|-", "atom"], [], 3, root=true),
+    Some(["truth-proof", "fallback"]),
+  )
+  assert_true(missing.expanded_states.contains("|- ( truth -> atom )"))
+}
+
+///|
+test "an unproductive short fact scan leaves budget for ordinary search" {
+  let slots : Array[String] = []
+  let branches : Array[String] = []
+  for index in 0..<1900 {
+    let slot = "k\{index}"
+    slots.push(slot)
+    branches.push(
+      "${ h\{index} $e |- ( \{slot} p q ) $. r\{index} $a |- atom $. $}",
+    )
+  }
+  let types = ["a", "b", "c", "d", "e", "f", "g", "h"]
+  let text = [
+    "$c wff |- ( ) atom truth " +
+    types.join(" ") +
+    " " +
+    slots.join(" ") +
+    " $.",
+    "$v p q $. wp $f wff p $. wq $f wff q $. watom $a wff atom $.",
+    types.map(ty => "w" + ty + " $a wff " + ty + " $.").join(" "),
+    "truth-proof $a |- truth $.",
+    "${ fallback-premise $e |- truth $. fallback $a |- atom $. $}",
+    branches.join(" "),
+    "target $p |- atom $= ? $.",
+  ].join(" ")
+  let search = goal_search(session_fixture(text, "target"))
+  assert_eq(
+    find_goal_proof(search, ["|-", "atom"], [], 3, root=true),
+    Some(["truth-proof", "fallback"]),
+  )
 }
 
 ///|
