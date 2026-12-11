@@ -120,7 +120,12 @@ fn start_repair(
   let mode = match mode_config {
     LinearMode => Linear
     SearchMode =>
-      Search({ checkpoint_stack: None, attempts: [], selected_candidate: None, })
+      Search({
+        checkpoint_stack: None,
+        attempts: [],
+        selected_candidate: None,
+        empty_goal_proof: None,
+      })
     PairedMode(selection, path_limit) =>
       Paired(new_paired_repair(session, selection, path_limit))
   }
