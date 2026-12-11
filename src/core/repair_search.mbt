@@ -82,6 +82,8 @@ priv struct MMRepairSearch {
   mut checkpoint_stack : RepairStackSummary?
   mut attempts : Array[MMRepairAttempt]
   mut selected_candidate : Int32?
+  // Transient native plan from the empty stack. Only accepted labels authorize reuse.
+  mut empty_goal_proof : Array[String]?
 }
 
 ///|
@@ -239,6 +241,18 @@ fn try_repair(
       attempt,
       prefix,
     )
+    if search.empty_goal_proof is Some(proof) &&
+      attempt.attempted > 0 &&
+      attempt.failure is Some(_) {
+      let history = repair.session.labels
+      let start = prefix.unwrap_or(history.length())
+      let end = start + attempt.attempted
+      if end <= proof.length() &&
+        proof[:start] == history[:start] &&
+        proof[start:end] == candidate.labels[:attempt.attempted] {
+        search.empty_goal_proof = None
+      }
+    }
     if repair.failure is None {
       repair.failure = attempt.failure
     }

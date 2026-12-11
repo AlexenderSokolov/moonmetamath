@@ -24,6 +24,31 @@ test "goal_alternatives preserves literal order and multiplicity before matching
 }
 
 ///|
+test "goal alternatives skip anchors that only match inside a substitution" {
+  let text = "$c wff |- ( ) -> and $. $v p q $. " +
+    "wp $f wff p $. wq $f wff q $. " +
+    "wi $a wff ( p -> q ) $. wa $a wff ( p and q ) $. " +
+    "conjunction $a |- ( p and q ) $. " +
+    "nested $a |- ( p -> ( q and q ) ) $. " +
+    "target $p |- ( p -> ( q and q ) ) $= ? $."
+  let search = goal_search(session_fixture(text, "target"))
+  let alternatives = goal_alternatives(search, search.target.expression, [])
+  assert_eq(alternatives.map(option => option.label), ["nested"])
+  assert_false(search.inspected.contains("conjunction"))
+}
+
+///|
+test "goal alternatives preserve substitutions without a delimiter constraint" {
+  let text = "$c t ( a b $. $v x $. fx $f t x $. open $a t ( $. " +
+    "square $a t a x b $. target $p t a ( b $= ? $."
+  let search = goal_search(session_fixture(text, "target"))
+  assert_eq(
+    find_goal_proof(search, search.target.expression, [], 2, root=true),
+    Some(["open", "square"]),
+  )
+}
+
+///|
 test "goal_search activates syntax grammar and closed typing hints on HOL corpora without wff" {
   let hol_mini = "$c var type term |- : . |= bool -> ( ) , \\ = T. $. " +
     "$v al be x A B F R S T $. " +

@@ -15,6 +15,65 @@ fn goal_anchors_in_order(
 }
 
 ///|
+fn goal_delimiter_depth_change(token : String) -> Int32 {
+  match token {
+    "(" | "[" | "{" => 1
+    ")" | "]" | "}" => -1
+    _ => 0
+  }
+}
+
+///|
+fn goal_token_depths(
+  goal : Array[String],
+  bracket_mode : Int32,
+) -> Array[Int32] {
+  if bracket_mode == 0 {
+    return []
+  }
+  let mut depth = 0
+  goal.map(token => {
+    let before = depth
+    depth += goal_delimiter_depth_change(token)
+    before
+  })
+}
+
+///|
+fn goal_conclusion_anchors_in_order(
+  search : GoalSearch,
+  rule : GoalRule,
+  goal : Array[String],
+  depths : Array[Int32],
+) -> Bool {
+  let anchors = rule.anchors
+  if anchors.length() <= 1 {
+    return true
+  }
+  if depths.is_empty() ||
+    rule.variables.any(pair => {
+      pair.1 == search.target.expression[0] ||
+      search.non_syntax_types.contains(pair.1)
+    }) {
+    return goal_anchors_in_order(anchors, goal)
+  }
+  // These calls match a conclusion with no prebindings. Each syntax
+  // substitution has zero net delimiter depth and cannot move a literal.
+  let mut next = 0
+  let mut depth = 0
+  for i, token in goal {
+    if token == anchors[next] && depths[i] == depth {
+      depth += goal_delimiter_depth_change(token)
+      next += 1
+      if next == anchors.length() {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
 fn goal_search(session : MMSession) -> GoalSearch {
   let db = session.db
   let target = db.statements[session.target_index]
@@ -566,6 +625,7 @@ fn goal_syntax_step(
   let mut complete = true
   let split_rules : Array[GoalRule] = []
   let rules = search.grammars.get(goal[0]).unwrap_or([])
+  let depths = goal_token_depths(goal, search.bracket_mode)
   let preferred = search.closed.get(key)
   let start = if preferred is Some(_) { -1 } else { 0 }
   for index in start..<rules.length() {
@@ -576,7 +636,7 @@ fn goal_syntax_step(
     }
     if !rule.syntax ||
       rule.decl.expression[0] != goal[0] ||
-      !goal_anchors_in_order(rule.anchors, goal) {
+      !goal_conclusion_anchors_in_order(search, rule, goal, depths) {
       continue
     }
     count_goal_rule(search, rule)
@@ -649,13 +709,14 @@ fn goal_alternatives(
   match_limit~ : Int32 = GOAL_PATTERN_LIMIT,
 ) -> Array[GoalAlternative] {
   let options : Array[GoalAlternative] = []
+  let depths = goal_token_depths(goal, search.bracket_mode)
   // Prefer rules with concrete conclusions and already available essential inputs.
   for rule in search.rules {
     if search.rule_checks >= rule_limit || search.matches >= match_limit {
       break
     }
     if rule.decl.expression[0] != goal[0] ||
-      !goal_anchors_in_order(rule.anchors, goal) {
+      !goal_conclusion_anchors_in_order(search, rule, goal, depths) {
       continue
     }
     count_goal_rule(search, rule)
@@ -1104,9 +1165,18 @@ fn goal_checkpoint_suffix(
 ) -> Array[String]? {
   guard repair.mode is Search(_) else { return None }
   let accepted = repair.session.labels
-  if repair.checkpoint != Some(0) ||
-    accepted.length() != repair_batch_limit ||
-    labels.length() <= accepted.length() ||
+  if repair.checkpoint != Some(0) || accepted.length() != repair_batch_limit {
+    return None
+  }
+  goal_suffix_after_prefix(labels, accepted)
+}
+
+///|
+fn goal_suffix_after_prefix(
+  labels : Array[String],
+  accepted : Array[String],
+) -> Array[String]? {
+  if labels.length() <= accepted.length() ||
     labels[:accepted.length()] != accepted[:] {
     return None
   }
@@ -1114,7 +1184,91 @@ fn goal_checkpoint_suffix(
 }
 
 ///|
+fn goal_remaining_labels(repair : MMRepair) -> Int32 {
+  let work = repair_work_limit - repair.work
+  let batches = repair_batch_limit * (repair_search_round_limit - repair.rounds)
+  let operations = repair.session.limits.max_operations -
+    repair.session.operations
+  work.min(batches).min(operations)
+}
+
+///|
+fn goal_can_cache_empty_proof(limits : Limits) -> Bool {
+  // Planning does not simulate the executor's peak stack or retained tokens.
+  let defaults = default_limits()
+  limits.max_stack_items >= defaults.max_stack_items &&
+  limits.max_expression_tokens >= defaults.max_expression_tokens &&
+  limits.max_tokens >= defaults.max_tokens
+}
+
+///|
+fn goal_cached_continuation(repair : MMRepair) -> Array[String]? {
+  guard repair.mode is Search(state) &&
+    state.empty_goal_proof is Some(proof) &&
+    !repair.session.labels.is_empty() &&
+    goal_suffix_after_prefix(proof, repair.session.labels) is Some(suffix) &&
+    suffix.length() <= goal_remaining_labels(repair) else {
+    return None
+  }
+  Some(suffix[:suffix.length().min(repair_batch_limit)].to_owned())
+}
+
+///|
+fn goal_plan_candidate(
+  labels : Array[String],
+  base : String,
+  path_id : String?,
+) -> Json {
+  let fields = [("base", jstring(base)), ("labels", jstrings(labels))]
+  if path_id is Some(id) {
+    fields.push(("path_id", jstring(id)))
+  }
+  jobject(fields)
+}
+
+///|
+fn goal_plan_response(
+  repair : MMRepair,
+  candidates : Array[Json],
+  hints : Array[Json],
+  search : GoalSearch?,
+) -> Json {
+  let (inspected, checks, states, visits, matches) = match search {
+    Some(search) =>
+      (
+        search.inspected.length(),
+        search.rule_checks,
+        search.expanded_states.length(),
+        search.expanded,
+        search.matches,
+      )
+    None => (0, 0, 0, 0, 0)
+  }
+  jobject([
+    ("candidates", Json::array(candidates)),
+    ("subgoals", Json::array(hints)),
+    ("inspected_rules", jnumber(inspected)),
+    ("rule_checks", jnumber(checks)),
+    ("expanded_goals", jnumber(states)),
+    ("goal_visits", jnumber(visits)),
+    ("pattern_steps", jnumber(matches)),
+    (
+      "finish_reason",
+      repair_optional_string(repair_finish_reason(repair.session)),
+    ),
+  ])
+}
+
+///|
 fn goal_plan_json(repair : MMRepair) -> Json {
+  if goal_cached_continuation(repair) is Some(labels) {
+    return goal_plan_response(
+      repair,
+      [goal_plan_candidate(labels, "current", None)],
+      [],
+      None,
+    )
+  }
   let search = goal_search(repair.session)
   let bases : Array[(String?, String, Array[Array[String]])] = []
   match repair.mode {
@@ -1146,7 +1300,7 @@ fn goal_plan_json(repair : MMRepair) -> Json {
   }
   let candidates : Array[Json] = []
   let hints : Array[Json] = []
-  let mut labels_left = 64
+  let mut labels_left = repair_batch_limit
   let goal = search.target.expression
   let depths = if search.formula_grammar {
     [3, 5, 8]
@@ -1197,6 +1351,15 @@ fn goal_plan_json(repair : MMRepair) -> Json {
       }
     }
     if found is Some(labels) && !labels.is_empty() {
+      if base == "current" &&
+        stack.is_empty() &&
+        repair.session.labels.is_empty() &&
+        repair.mode is Search(state) &&
+        labels.length() > repair_batch_limit &&
+        labels.length() <= goal_remaining_labels(repair) &&
+        goal_can_cache_empty_proof(repair.session.limits) {
+        state.empty_goal_proof = Some(labels)
+      }
       let (base, labels) = if candidates.is_empty() &&
         base == "checkpoint" &&
         stack.is_empty() {
@@ -1209,28 +1372,11 @@ fn goal_plan_json(repair : MMRepair) -> Json {
         (base, labels)
       }
       let used = labels.length().min(labels_left)
-      let fields = [
-        ("base", jstring(base)),
-        ("labels", jstrings(labels[:used].to_owned())),
-      ]
-      if path_id is Some(id) {
-        fields.push(("path_id", jstring(id)))
-      }
-      candidates.push(jobject(fields))
+      candidates.push(
+        goal_plan_candidate(labels[:used].to_owned(), base, path_id),
+      )
       labels_left -= used
     }
   }
-  jobject([
-    ("candidates", Json::array(candidates)),
-    ("subgoals", Json::array(hints)),
-    ("inspected_rules", jnumber(search.inspected.length())),
-    ("rule_checks", jnumber(search.rule_checks)),
-    ("expanded_goals", jnumber(search.expanded_states.length())),
-    ("goal_visits", jnumber(search.expanded)),
-    ("pattern_steps", jnumber(search.matches)),
-    (
-      "finish_reason",
-      repair_optional_string(repair_finish_reason(repair.session)),
-    ),
-  ])
+  goal_plan_response(repair, candidates, hints, Some(search))
 }
