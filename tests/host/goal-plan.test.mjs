@@ -19,6 +19,10 @@ test('goal planning builds subproofs without consuming repair state and exports 
   assert.deepEqual(plan.candidates, [{ base: 'current', labels: ['seed', 'dup'] }]);
   assert.ok(plan.inspected_rules <= 4096);
   assert.ok(plan.expanded_goals <= 512);
+  assert.ok(plan.goal_visits <= 1536);
+  assert.ok(plan.rule_checks <= 16384);
+  assert.ok(plan.pattern_steps <= 131072);
+  assert.deepEqual(call('goal_plan', { repair_id }), plan);
   assert.deepEqual(call('repair_inspect', { repair_id }), state);
   call('repair_try', { repair_id, expected_round: 1, candidates: plan.candidates });
   const exported = call('repair_export', { repair_id, new_label: 'verified-goal-plan' });

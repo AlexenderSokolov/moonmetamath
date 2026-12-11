@@ -49,6 +49,7 @@ priv struct GoalRule {
 priv struct GoalAlternative {
   label : String
   premises : Array[Array[String]]
+  essential : Array[Array[String]]
   mut cost : Int32
   order : Int32
 }
@@ -57,6 +58,10 @@ priv struct GoalAlternative {
 priv struct GoalSearch {
   rules : Array[GoalRule]
   active : Array[MMDecl]
+  binding_facts : Array[Array[String]]
+  active_fact_count : Int32
+  short_facts : Array[Array[String]]
+  mut short_priority_tried : Bool
   target : MMDecl
   profile : GrammarProfile
   visiting : Map[String, Bool]
@@ -77,9 +82,18 @@ priv struct GoalSearch {
   mut matches : Int32
   mut root_alternatives : Array[GoalAlternative]
   definitions : Map[String, Array[Array[String]]]
+  bridge_equations : Array[GoalEquationWitness]
+  typed_definitions : Array[GoalEquationWitness]
+  mut bridge_scans : Int32
+  mut bridge_previews : Int32
+  mut bridge_cutoffs : Int32
   context_terms : Map[String, Array[Array[String]]]
   active_variables_map : Map[String, Bool]
   active_disjoint_map : Map[(String, String), Bool]
+  one_hop_rules : Array[(GoalRule, MMDecl)]
+  one_hop_priorities : Map[String, ((Int32, GoalAlternative)?, Bool)]
+  mut one_hop_checks : Int32
+  mut one_hop_matches : Int32
 }
 
 ///|
@@ -90,6 +104,9 @@ const GOAL_RULE_CHECK_LIMIT : Int32 = 16384
 
 ///|
 const GOAL_RULE_LIMIT : Int32 = 4096
+
+///|
+const GOAL_STATE_LIMIT : Int32 = 512
 
 ///|
 const GOAL_FRONT_RULE_CAP : Int32 = 2048

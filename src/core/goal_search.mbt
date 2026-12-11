@@ -1,6 +1,20 @@
 // Goal-directed proof search, bounded forward elimination, and schema 1 plan export.
 
 ///|
+fn goal_anchors_in_order(
+  anchors : Array[String],
+  expression : Array[String],
+) -> Bool {
+  let mut next = 0
+  for token in expression {
+    if next < anchors.length() && anchors[next] == token {
+      next += 1
+    }
+  }
+  next == anchors.length()
+}
+
+///|
 fn goal_search(session : MMSession) -> GoalSearch {
   let db = session.db
   let target = db.statements[session.target_index]
@@ -86,8 +100,20 @@ fn goal_search(session : MMSession) -> GoalSearch {
     }
   }
   let grammars : Map[String, Array[GoalRule]] = Map([])
+  let short_facts : Array[Array[String]] = []
   let mut bracket_mode : Int32 = 2
   for rule in selected {
+    let expression = rule.decl.expression
+    if short_facts.length() < 32 &&
+      rule.premises.is_empty() &&
+      expression[0] == target_type &&
+      expression.length() > 1 &&
+      expression.length() <= 5 {
+      let body = expression[1:].to_owned()
+      if !short_facts.contains(body) {
+        short_facts.push(body)
+      }
+    }
     if rule.syntax {
       let key = rule.decl.expression[0]
       let productions = grammars.get(key).unwrap_or([])
@@ -110,9 +136,16 @@ fn goal_search(session : MMSession) -> GoalSearch {
   let context_terms = build_context_terms(
     target, active, grammars, bracket_mode,
   )
+  let binding_facts = active
+    .filter(hyp => hyp.kind == "$e")
+    .map(hyp => hyp.expression)
   let search : GoalSearch = {
     rules: selected,
     active,
+    binding_facts,
+    active_fact_count: binding_facts.length(),
+    short_facts,
+    short_priority_tried: false,
     target,
     profile,
     visiting: Map([]),
@@ -133,12 +166,49 @@ fn goal_search(session : MMSession) -> GoalSearch {
     matches: 0,
     root_alternatives: [],
     definitions: Map([]),
+    bridge_equations: [],
+    typed_definitions: [],
+    bridge_scans: 0,
+    bridge_previews: 0,
+    bridge_cutoffs: 0,
     context_terms,
     active_variables_map: session_active_variables_map(session),
     active_disjoint_map: session_active_disjoint_map(session),
+    one_hop_rules: goal_one_hop_rules(selected, target_type),
+    one_hop_priorities: Map([]),
+    one_hop_checks: 0,
+    one_hop_matches: 0,
   }
+  collect_goal_equation_witnesses(search)
   seed_forward_eliminations(search)
+  collect_goal_typed_definitions(search)
   search
+}
+
+///|
+fn goal_has_span(
+  search : GoalSearch,
+  expression : ArrayView[String],
+  body : ArrayView[String],
+  match_limit~ : Int32 = GOAL_PATTERN_LIMIT,
+) -> Bool {
+  for start in 0..<=(expression.length() - body.length()) {
+    let mut offset = 0
+    while offset < body.length() {
+      if search.matches >= match_limit {
+        return false
+      }
+      search.matches += 1
+      if expression[start + offset] != body[offset] {
+        break
+      }
+      offset += 1
+    }
+    if offset == body.length() {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -163,7 +233,15 @@ fn seed_forward_eliminations(search : GoalSearch) -> Unit {
   if frontier.is_empty() {
     return
   }
-  let forward_rules : Array[(GoalRule, MMDecl, Array[String])] = []
+  let body = search.target.expression[1:]
+  let operators : Map[String, Bool] = Map([])
+  for token in body {
+    if !search.active_variables_map.contains(token) &&
+      !["(", ")", "[", "]", "{", "}"].contains(token) {
+      operators[token] = true
+    }
+  }
+  let forward_rules : Array[(GoalRule, MMDecl, Array[String], Int32)] = []
   for rule in search.rules {
     if rule.syntax || rule.decl.expression[0] != target_type {
       continue
@@ -189,10 +267,21 @@ fn seed_forward_eliminations(search : GoalSearch) -> Unit {
     let hyp_anchors = hyp.expression.filter(token => {
       !rule.variables.any(pair => pair.0 == token)
     })
-    forward_rules.push((rule, hyp, hyp_anchors))
+    let score = rule.anchors.filter(token => operators.contains(token)).length()
+    forward_rules.push((rule, hyp, hyp_anchors, score))
   }
   if forward_rules.is_empty() {
     return
+  }
+  if body.length() >= 3 {
+    forward_rules.sort_by((left, right) => {
+      let difference = right.3 - left.3
+      if difference == 0 {
+        left.0.decl.order - right.0.decl.order
+      } else {
+        difference
+      }
+    })
   }
   let anchor = search.profile.primary_anchor
   let saved_limit = search.expansion_limit
@@ -228,8 +317,8 @@ fn seed_forward_eliminations(search : GoalSearch) -> Unit {
           search.matches >= GOAL_PATTERN_LIMIT {
           break
         }
-        let (rule, hyp, hyp_anchors) = entry
-        if !hyp_anchors.all(token => fact.contains(token)) {
+        let (rule, hyp, hyp_anchors, _) = entry
+        if !goal_anchors_in_order(hyp_anchors, fact) {
           continue
         }
         checks += 1
@@ -259,7 +348,14 @@ fn seed_forward_eliminations(search : GoalSearch) -> Unit {
             !fact_has_anchor &&
             conclusion.contains(anchor)
           if !shrinks && !typing_extract {
-            continue
+            if body.length() < 3 ||
+              conclusion.length() <= body.length() + 1 ||
+              conclusion.length() > fact.length() ||
+              !goal_has_span(search, conclusion[1:], body) ||
+              goal_has_span(search, fact[1:], body) ||
+              search.matches >= GOAL_PATTERN_LIMIT {
+              continue
+            }
           }
           let key = expr_key(conclusion)
           if known.contains(key) {
@@ -298,6 +394,7 @@ fn seed_forward_eliminations(search : GoalSearch) -> Unit {
             labels.push(rule.decl.label)
             known[key] = true
             search.solved[key] = labels
+            search.binding_facts.push(conclusion)
             next_frontier.push((conclusion, labels))
             derived += 1
             if derived >= 24 {
@@ -318,7 +415,7 @@ fn open_goal_state(search : GoalSearch, key : String) -> Bool {
     return false
   }
   if !search.expanded_states.contains(key) {
-    if search.expanded_states.length() == 512 {
+    if search.expanded_states.length() == GOAL_STATE_LIMIT {
       return false
     }
     search.expanded_states[key] = true
@@ -328,10 +425,114 @@ fn open_goal_state(search : GoalSearch, key : String) -> Bool {
 }
 
 ///|
+fn goal_optional_visit_limit(search : GoalSearch) -> Int32 {
+  let visits = (search.expansion_limit - search.expanded) / 4
+  let states = (GOAL_STATE_LIMIT - search.expanded_states.length()) / 4
+  search.expanded + visits.min(states)
+}
+
+///|
+fn goal_syntax_binding_proof(
+  search : GoalSearch,
+  rule : GoalRule,
+  binding : Array[(String, Array[String])],
+  depth : Int32,
+  rule_limit : Int32,
+  match_limit : Int32,
+) -> (Array[String]?, Bool) {
+  if binding.length() != rule.variables.length() ||
+    !goal_disjoint(search, rule, binding) {
+    return (None, true)
+  }
+  let labels : Array[String] = []
+  let mut complete = true
+  for hyp in rule.premises {
+    let body = goal_binding(binding, hyp.expression[1]).unwrap_or([])
+    let required = [hyp.expression[0]]
+    required.append(body)
+    let (subproof, sub_complete) = goal_syntax_step(
+      search,
+      required,
+      depth - 1,
+      rule_limit~,
+      match_limit~,
+    )
+    if !sub_complete {
+      complete = false
+    }
+    match subproof {
+      Some(proof) if proof.length() <= 128 - labels.length() =>
+        labels.append(proof)
+      _ => return (None, complete)
+    }
+  }
+  labels.push(rule.decl.label)
+  (Some(labels), complete)
+}
+
+///|
+fn goal_prove_syntax_split(
+  search : GoalSearch,
+  rule : GoalRule,
+  goal : Array[String],
+  depth : Int32,
+  rule_limit : Int32,
+  match_limit : Int32,
+) -> (Array[String]?, Bool) {
+  let saved_limit = search.expansion_limit
+  let visit_limit = goal_optional_visit_limit(search)
+  let rule_limit = search.rule_checks + (rule_limit - search.rule_checks) / 4
+  let match_limit = search.matches + (match_limit - search.matches) / 4
+  if search.expanded >= visit_limit ||
+    search.rule_checks >= rule_limit ||
+    search.matches >= match_limit {
+    return (None, false)
+  }
+  search.expansion_limit = visit_limit
+  let mut result : Array[String]? = None
+  let mut complete = true
+  let mut already_tried = 4
+  // Reject unproved partitions before they occupy a matcher slot.
+  ignore(
+    match_goal(
+      search,
+      rule,
+      rule.decl.expression,
+      goal,
+      [],
+      match_limit~,
+      binding_limit=1,
+      accept=binding => {
+        if already_tried > 0 {
+          already_tried -= 1
+          return false
+        }
+        let (proof, sub_complete) = goal_syntax_binding_proof(
+          search, rule, binding, depth, rule_limit, match_limit,
+        )
+        if !sub_complete {
+          complete = false
+        }
+        result = proof
+        proof is Some(_)
+      },
+    ),
+  )
+  search.expansion_limit = saved_limit
+  let complete = complete &&
+    search.rule_checks < rule_limit &&
+    search.matches < match_limit &&
+    search.expanded < visit_limit
+  (result, complete)
+}
+
+///|
 fn goal_syntax_step(
   search : GoalSearch,
   goal : Array[String],
   depth : Int32,
+  rule_limit~ : Int32 = GOAL_RULE_CHECK_LIMIT,
+  match_limit~ : Int32 = GOAL_PATTERN_LIMIT,
 ) -> (Array[String]?, Bool) {
   for leaf in search.active {
     if leaf.expression == goal {
@@ -345,7 +546,8 @@ fn goal_syntax_step(
   if depth == 0 {
     return (None, true)
   }
-  if search.rule_checks >= GOAL_RULE_CHECK_LIMIT ||
+  if search.rule_checks >= rule_limit ||
+    search.matches >= match_limit ||
     search.expanded >= search.expansion_limit {
     return (None, false)
   }
@@ -362,63 +564,73 @@ fn goal_syntax_step(
   search.visiting[key] = true
   let mut result : Array[String]? = None
   let mut complete = true
+  let split_rules : Array[GoalRule] = []
   let rules = search.grammars.get(goal[0]).unwrap_or([])
   let preferred = search.closed.get(key)
   let start = if preferred is Some(_) { -1 } else { 0 }
   for index in start..<rules.length() {
     let rule = if index < 0 { preferred.unwrap() } else { rules[index] }
-    if search.rule_checks >= GOAL_RULE_CHECK_LIMIT ||
-      search.matches >= GOAL_PATTERN_LIMIT {
+    if search.rule_checks >= rule_limit || search.matches >= match_limit {
       complete = false
       break
     }
     if !rule.syntax ||
       rule.decl.expression[0] != goal[0] ||
-      !rule.anchors.all(token => goal.contains(token)) {
+      !goal_anchors_in_order(rule.anchors, goal) {
       continue
     }
     count_goal_rule(search, rule)
-    let matches = match_goal(search, rule, rule.decl.expression, goal, [])
-    if search.matches >= GOAL_PATTERN_LIMIT {
+    let matches = match_goal(
+      search,
+      rule,
+      rule.decl.expression,
+      goal,
+      [],
+      match_limit~,
+    )
+    if search.matches >= match_limit {
       complete = false
     }
     for binding in matches {
-      if binding.length() != rule.variables.length() ||
-        !goal_disjoint(search, rule, binding) {
-        continue
+      let (proof, sub_complete) = goal_syntax_binding_proof(
+        search, rule, binding, depth, rule_limit, match_limit,
+      )
+      if !sub_complete {
+        complete = false
       }
-      let labels : Array[String] = []
-      let mut ready = true
-      for hyp in rule.premises {
-        let body = goal_binding(binding, hyp.expression[1]).unwrap_or([])
-        let required = [hyp.expression[0]]
-        required.append(body)
-        let (subproof, sub_complete) = goal_syntax_step(
-          search,
-          required,
-          depth - 1,
-        )
-        if !sub_complete {
-          complete = false
-        }
-        match subproof {
-          Some(proof) if proof.length() <= 128 - labels.length() =>
-            labels.append(proof)
-          _ => {
-            ready = false
-            break
-          }
-        }
-      }
-      if ready {
-        labels.push(rule.decl.label)
-        result = Some(labels)
+      if proof is Some(labels) {
+        result = proof
         search.solved[key] = labels
         break
       }
     }
     if result is Some(_) {
       break
+    }
+    if matches.length() == 4 && goal_has_adjacent_unbound_variables(rule) {
+      split_rules.push(rule)
+    }
+  }
+  // Give every ordinary rule the original budget before extending any split.
+  if result is None {
+    for rule in split_rules {
+      if search.rule_checks >= rule_limit ||
+        search.matches >= match_limit ||
+        search.expanded >= search.expansion_limit {
+        complete = false
+        break
+      }
+      let (proof, sub_complete) = goal_prove_syntax_split(
+        search, rule, goal, depth, rule_limit, match_limit,
+      )
+      if !sub_complete {
+        complete = false
+      }
+      if proof is Some(labels) {
+        result = proof
+        search.solved[key] = labels
+        break
+      }
     }
   }
   search.visiting.remove(key)
@@ -433,29 +645,46 @@ fn goal_alternatives(
   search : GoalSearch,
   goal : Array[String],
   stack : Array[Array[String]],
+  rule_limit~ : Int32 = GOAL_RULE_CHECK_LIMIT,
+  match_limit~ : Int32 = GOAL_PATTERN_LIMIT,
 ) -> Array[GoalAlternative] {
   let options : Array[GoalAlternative] = []
   // Prefer rules with concrete conclusions and already available essential inputs.
   for rule in search.rules {
-    if search.rule_checks >= GOAL_RULE_CHECK_LIMIT ||
-      search.matches >= GOAL_PATTERN_LIMIT {
+    if search.rule_checks >= rule_limit || search.matches >= match_limit {
       break
     }
     if rule.decl.expression[0] != goal[0] ||
-      !rule.anchors.all(token => goal.contains(token)) {
+      !goal_anchors_in_order(rule.anchors, goal) {
       continue
     }
     count_goal_rule(search, rule)
-    let matches = match_goal(search, rule, rule.decl.expression, goal, [])
+    let matches = match_goal(
+      search,
+      rule,
+      rule.decl.expression,
+      goal,
+      [],
+      match_limit~,
+    )
     for base in matches {
       let complete : Array[Array[(String, Array[String])]] = []
-      goal_complete_bindings(search, rule, base, complete, stack)
+      goal_complete_bindings(
+        search,
+        rule,
+        base,
+        complete,
+        stack,
+        rule_limit~,
+        match_limit~,
+      )
       for binding in complete {
         if !goal_disjoint(search, rule, binding) {
           continue
         }
         let mut cost = -rule.anchors.length() * 12
         let premises : Array[Array[String]] = []
+        let essential : Array[Array[String]] = []
         let subst : Map[String, Array[String]] = Map(binding)
         let mut valid = true
         for hyp in rule.premises {
@@ -465,6 +694,9 @@ fn goal_alternatives(
               break
             }
             Ok(expression) => {
+              if hyp.kind == "$e" {
+                essential.push(expression)
+              }
               if stack.contains(expression) {
                 cost -= 20
               } else if hyp.kind == "$f" {
@@ -493,6 +725,7 @@ fn goal_alternatives(
           options.push({
             label: rule.decl.label,
             premises,
+            essential,
             cost,
             order: rule.decl.order,
           })
@@ -544,12 +777,58 @@ fn goal_alternatives(
 }
 
 ///|
+fn goal_short_fact_priority(
+  search : GoalSearch,
+  goal : Array[String],
+  options : Array[GoalAlternative],
+) -> (Int32?, Bool) {
+  if search.short_facts.is_empty() || goal.length() <= 1 {
+    return (None, false)
+  }
+  // Reserve most of the remaining work for the ordinary branches.
+  let rule_limit = search.rule_checks +
+    ((GOAL_RULE_CHECK_LIMIT - search.rule_checks) / 4).min(512)
+  let match_limit = search.matches +
+    ((GOAL_PATTERN_LIMIT - search.matches) / 4).min(4096)
+  let body = goal[1:]
+  for index, option in options {
+    if search.rule_checks >= rule_limit || search.matches >= match_limit {
+      return (None, true)
+    }
+    // The option's rule is already in inspected, but this is another check.
+    search.rule_checks += 1
+    let proof_premises = option.premises.filter(premise => premise[0] == goal[0])
+    if proof_premises.length() != 1 {
+      continue
+    }
+    let extension = proof_premises[0][1:]
+    let extra = extension.length() - body.length()
+    if extra < 2 || extra > 8 {
+      continue
+    }
+    for offset in 0..<=extra {
+      let end = offset + body.length()
+      if goal_has_span(search, extension[offset:end], body, match_limit~) &&
+        search.short_facts.any(fact => {
+          goal_has_span(search, extension[:offset], fact[:], match_limit~) ||
+          goal_has_span(search, extension[end:], fact[:], match_limit~)
+        }) {
+        return (Some(index), false)
+      }
+    }
+  }
+  (None, search.matches >= match_limit)
+}
+
+///|
 fn find_goal_proof_step(
   search : GoalSearch,
   goal : Array[String],
   stack : Array[Array[String]],
   depth : Int32,
   root~ : Bool = false,
+  rule_limit~ : Int32 = GOAL_RULE_CHECK_LIMIT,
+  match_limit~ : Int32 = GOAL_PATTERN_LIMIT,
 ) -> (Array[String]?, Bool) {
   if stack == [goal] {
     return (Some([]), true)
@@ -571,10 +850,22 @@ fn find_goal_proof_step(
       depth
     }
     if goal.length() > 0 && goal[0] != search.target.expression[0] {
-      return goal_syntax_step(search, goal, syntax_depth)
+      return goal_syntax_step(
+        search,
+        goal,
+        syntax_depth,
+        rule_limit~,
+        match_limit~,
+      )
     }
     if search.formula_grammar && !root && goal.length() > 0 {
-      let (proof, sub_complete) = goal_syntax_step(search, goal, syntax_depth)
+      let (proof, sub_complete) = goal_syntax_step(
+        search,
+        goal,
+        syntax_depth,
+        rule_limit~,
+        match_limit~,
+      )
       if proof is Some(_) {
         return (proof, true)
       }
@@ -582,6 +873,16 @@ fn find_goal_proof_step(
     }
   }
   if depth == 0 || goal.is_empty() || goal.length() > 128 {
+    if depth == 0 &&
+      !root &&
+      stack.is_empty() &&
+      search.formula_grammar &&
+      goal.length() <= 128 {
+      let (proof, complete) = goal_close_typed_reflexive(
+        search, goal, rule_limit, match_limit,
+      )
+      return (proof, complete && syntax_complete)
+    }
     return (None, syntax_complete)
   }
   if search.expanded >= search.expansion_limit {
@@ -601,12 +902,20 @@ fn find_goal_proof_step(
   }
   search.visiting[state_key] = true
   let mut complete = syntax_complete
+  let bridge_cutoffs = search.bridge_cutoffs
   let options = match search.alternatives.get(options_key) {
     Some(value) => value
     None => {
-      let value = goal_alternatives(search, goal, stack)
-      if search.rule_checks < GOAL_RULE_CHECK_LIMIT &&
-        search.matches < GOAL_PATTERN_LIMIT {
+      let value = goal_alternatives(
+        search,
+        goal,
+        stack,
+        rule_limit~,
+        match_limit~,
+      )
+      if search.rule_checks < rule_limit &&
+        search.matches < match_limit &&
+        search.bridge_cutoffs == bridge_cutoffs {
         search.alternatives[options_key] = value
       } else {
         complete = false
@@ -631,16 +940,55 @@ fn find_goal_proof_step(
     }
   }
   ordered.append(deferred)
+  let ordered = goal_judgment_priority(
+    search, goal, ordered, stack, depth, rule_limit, match_limit,
+  )
   let width = if root { 64 } else if search.formula_grammar { 8 } else { 20 }
+  let (preferred, priority_limited) = if root &&
+    stack.is_empty() &&
+    depth == 3 &&
+    search.formula_grammar &&
+    !search.short_priority_tried {
+    search.short_priority_tried = true
+    goal_short_fact_priority(search, goal, ordered)
+  } else if !root &&
+    search.formula_grammar &&
+    stack.is_empty() &&
+    depth >= 2 &&
+    rule_limit == GOAL_RULE_CHECK_LIMIT &&
+    match_limit == GOAL_PATTERN_LIMIT {
+    goal_one_hop_priority(search, goal, ordered, width)
+  } else {
+    (None, false)
+  }
+  if preferred is Some(index) {
+    let option = ordered[index]
+    let mut position = index
+    while position > 0 {
+      ordered[position] = ordered[position - 1]
+      position -= 1
+    }
+    ordered[0] = option
+  }
+  if priority_limited ||
+    search.rule_checks >= rule_limit ||
+    search.matches >= match_limit {
+    complete = false
+  }
   let allowance = if search.formula_grammar {
     10 + depth * 3
   } else {
     20 + depth * 2
   }
   let saved_limit = search.expansion_limit
-  for option in ordered[:ordered.length().min(width)] {
+  for index, option in ordered[:ordered.length().min(width)] {
     if root {
       search.expansion_limit = (search.expanded + allowance).min(saved_limit)
+    }
+    let child_depth = if root && index == 0 && preferred is Some(_) {
+      4
+    } else {
+      depth - 1
     }
     let labels : Array[String] = []
     let mut consumed = 0
@@ -654,7 +1002,9 @@ fn find_goal_proof_step(
             search,
             premise,
             [],
-            depth - 1,
+            child_depth,
+            rule_limit~,
+            match_limit~,
           )
           if !pre_complete {
             complete = false
@@ -679,7 +1029,9 @@ fn find_goal_proof_step(
         search,
         premise,
         remaining,
-        depth - 1,
+        child_depth,
+        rule_limit~,
+        match_limit~,
       )
       if !sub_complete {
         complete = false
@@ -716,6 +1068,7 @@ fn find_goal_proof_step(
     }
   }
   search.visiting.remove(state_key)
+  complete = complete && search.bridge_cutoffs == bridge_cutoffs
   if stack.is_empty() &&
     found is None &&
     complete &&
@@ -742,6 +1095,22 @@ fn exact_summary_stack(summary : RepairStackSummary?) -> Array[Array[String]]? {
   guard value.depth == value.entries.length() else { return None }
   guard value.entries.all(entry => !entry.truncated) else { return None }
   Some(value.entries.map(entry => entry.tokens))
+}
+
+///|
+fn goal_checkpoint_suffix(
+  repair : MMRepair,
+  labels : Array[String],
+) -> Array[String]? {
+  guard repair.mode is Search(_) else { return None }
+  let accepted = repair.session.labels
+  if repair.checkpoint != Some(0) ||
+    accepted.length() != repair_batch_limit ||
+    labels.length() <= accepted.length() ||
+    labels[:accepted.length()] != accepted[:] {
+    return None
+  }
+  Some(labels[accepted.length():].to_owned())
 }
 
 ///|
@@ -828,6 +1197,17 @@ fn goal_plan_json(repair : MMRepair) -> Json {
       }
     }
     if found is Some(labels) && !labels.is_empty() {
+      let (base, labels) = if candidates.is_empty() &&
+        base == "checkpoint" &&
+        stack.is_empty() {
+        // These labels have already been accepted on the current session.
+        match goal_checkpoint_suffix(repair, labels) {
+          Some(suffix) => ("current", suffix)
+          None => (base, labels)
+        }
+      } else {
+        (base, labels)
+      }
       let used = labels.length().min(labels_left)
       let fields = [
         ("base", jstring(base)),

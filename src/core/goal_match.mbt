@@ -9,6 +9,23 @@ fn goal_binding(
 }
 
 ///|
+fn goal_has_adjacent_unbound_variables(rule : GoalRule) -> Bool {
+  let pattern = rule.decl.expression
+  for index in 1..<(pattern.length() - 1) {
+    let left = pattern[index]
+    let right = pattern[index + 1]
+    if left != right &&
+      rule.variables.any(variable => variable.0 == left) &&
+      rule.variables.any(variable => variable.0 == right) &&
+      !pattern[1:index].contains(left) &&
+      !pattern[1:index].contains(right) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn match_goal(
   search : GoalSearch,
   rule : GoalRule,
@@ -16,16 +33,19 @@ fn match_goal(
   value : Array[String],
   subst : Array[(String, Array[String])],
   typed~ : Bool = true,
+  match_limit~ : Int32 = GOAL_PATTERN_LIMIT,
+  binding_limit~ : Int32 = 4,
+  accept? : (Array[(String, Array[String])]) -> Bool,
 ) -> Array[Array[(String, Array[String])]] {
   let found : Array[Array[(String, Array[String])]] = []
   let bindings = subst.copy()
   fn walk(pi : Int32, vi : Int32) -> Unit {
-    if found.length() >= 4 || search.matches >= GOAL_PATTERN_LIMIT {
+    if found.length() >= binding_limit || search.matches >= match_limit {
       return
     }
     search.matches += 1
     if pi == pattern.length() {
-      if vi == value.length() {
+      if vi == value.length() && accept.map(f => f(bindings)).unwrap_or(true) {
         found.push(bindings.copy())
       }
       return
@@ -67,12 +87,12 @@ fn match_goal(
       bindings.push((token, body))
       walk(pi + 1, end)
       ignore(bindings.pop())
-      if found.length() >= 4 || search.matches >= GOAL_PATTERN_LIMIT {
+      if found.length() >= binding_limit || search.matches >= match_limit {
         break
       }
     }
     if first > vi &&
-      found.length() < 4 &&
+      found.length() < binding_limit &&
       (!has_grammar || grammar_shape(search, typecode, [])) {
       bindings.push((token, []))
       walk(pi + 1, vi)
@@ -110,11 +130,17 @@ fn goal_complete_bindings(
   subst : Array[(String, Array[String])],
   result : Array[Array[(String, Array[String])]],
   stack : Array[Array[String]],
+  rule_limit~ : Int32 = GOAL_RULE_CHECK_LIMIT,
+  match_limit~ : Int32 = GOAL_PATTERN_LIMIT,
 ) -> Unit {
-  if result.length() >= 8 || search.matches >= GOAL_PATTERN_LIMIT {
+  if result.length() >= 8 || search.matches >= match_limit {
     return
   }
   search.matches += 1
+  // A conflict between bound variables cannot be repaired by filling more slots.
+  if !goal_disjoint(search, rule, subst) {
+    return
+  }
   let variable = match
     rule.variables.search_by(pair => goal_binding(subst, pair.0) is None) {
     Some(index) => rule.variables[index]
@@ -126,30 +152,52 @@ fn goal_complete_bindings(
     }
   }
   // Derive missing values from already available essential input before trying atoms.
-  for hyp in rule.premises {
-    if hyp.kind != "$e" || !hyp.expression.contains(variable.0) {
-      continue
-    }
-    for leaf in search.active {
-      if leaf.kind != "$e" || leaf.expression[0] != hyp.expression[0] {
-        continue
-      }
-      for
-        inferred in match_goal(
-          search,
-          rule,
-          hyp.expression,
-          leaf.expression,
-          subst,
-        ) {
-        if goal_binding(inferred, variable.0) is Some(_) {
-          goal_complete_bindings(search, rule, inferred, result, stack)
-          if result.length() >= 8 {
-            return
+  let essentials = rule.premises.filter(hyp => {
+    hyp.kind == "$e" && hyp.expression.contains(variable.0)
+  })
+  fn bind_facts(
+    facts : ArrayView[Array[String]],
+    require_proof : Bool,
+  ) -> Unit {
+    for hyp in essentials {
+      for fact in facts {
+        if search.matches >= match_limit {
+          return
+        }
+        if fact[0] != hyp.expression[0] ||
+          (require_proof && !search.solved.contains(expr_key(fact))) {
+          continue
+        }
+        for
+          inferred in match_goal(
+            search,
+            rule,
+            hyp.expression,
+            fact,
+            subst,
+            match_limit~,
+          ) {
+          if goal_binding(inferred, variable.0) is Some(_) {
+            goal_complete_bindings(
+              search,
+              rule,
+              inferred,
+              result,
+              stack,
+              rule_limit~,
+              match_limit~,
+            )
+            if result.length() >= 8 {
+              return
+            }
           }
         }
       }
     }
+  }
+  bind_facts(search.binding_facts[:search.active_fact_count], false)
+  if result.length() >= 8 || search.matches >= match_limit {
+    return
   }
   for hyp in rule.premises {
     if !hyp.expression.contains(variable.0) {
@@ -167,9 +215,18 @@ fn goal_complete_bindings(
           entry,
           subst,
           typed=false,
+          match_limit~,
         ) {
         if goal_binding(inferred, variable.0) is Some(_) {
-          goal_complete_bindings(search, rule, inferred, result, stack)
+          goal_complete_bindings(
+            search,
+            rule,
+            inferred,
+            result,
+            stack,
+            rule_limit~,
+            match_limit~,
+          )
           if result.length() >= 8 {
             return
           }
@@ -177,35 +234,91 @@ fn goal_complete_bindings(
       }
     }
     if hyp.kind == "$e" {
-      for
-        body in goal_definition_bindings(
+      let inferred = goal_typed_definition_terms(
+        search, rule, hyp, variable, subst, match_limit,
+      )
+      inferred.append(
+        goal_definition_bindings(
           search,
           rule,
           hyp.expression,
           variable.0,
           subst,
-        ) {
+          rule_limit~,
+          match_limit~,
+        ),
+      )
+      for body in inferred {
         let next = subst.copy()
         next.push((variable.0, body))
-        goal_complete_bindings(search, rule, next, result, stack)
+        goal_complete_bindings(
+          search,
+          rule,
+          next,
+          result,
+          stack,
+          rule_limit~,
+          match_limit~,
+        )
         if result.length() >= 8 {
           return
         }
       }
     }
   }
+  // Derived facts may fill unused slots after active, stack and definition matches.
+  let typed_side = !search.typed_definitions.is_empty() &&
+    essentials.length() == 1 &&
+    goal_is_type_assertion(search, essentials[0].expression)
+  if essentials.length() > 1 || typed_side {
+    bind_facts(search.binding_facts[search.active_fact_count:], typed_side)
+    if result.length() >= 8 || search.matches >= match_limit {
+      return
+    }
+  }
   let has_disjoint = rule.decl.disjoint.any(pair => {
     pair.0 == variable.0 || pair.1 == variable.0
   })
   let tried_keys : Map[String, Bool] = Map([])
+  for
+    candidate in goal_bridge_terms(
+      search, rule, variable, subst, rule_limit, match_limit,
+    ) {
+    let next = subst.copy()
+    next.push((variable.0, candidate))
+    tried_keys[expr_key(candidate)] = true
+    goal_complete_bindings(
+      search,
+      rule,
+      next,
+      result,
+      stack,
+      rule_limit~,
+      match_limit~,
+    )
+    if result.length() >= 8 {
+      return
+    }
+  }
   for candidate in search.context_terms.get(variable.1).unwrap_or([]) {
+    if tried_keys.contains(expr_key(candidate)) {
+      continue
+    }
     tried_keys[expr_key(candidate)] = true
     let next = subst.copy()
     next.push((variable.0, candidate))
     if has_disjoint && !goal_disjoint(search, rule, next) {
       continue
     }
-    goal_complete_bindings(search, rule, next, result, stack)
+    goal_complete_bindings(
+      search,
+      rule,
+      next,
+      result,
+      stack,
+      rule_limit~,
+      match_limit~,
+    )
     if result.length() >= 8 {
       return
     }
@@ -226,7 +339,15 @@ fn goal_complete_bindings(
       if !goal_disjoint(search, rule, next) {
         continue
       }
-      goal_complete_bindings(search, rule, next, result, stack)
+      goal_complete_bindings(
+        search,
+        rule,
+        next,
+        result,
+        stack,
+        rule_limit~,
+        match_limit~,
+      )
       extra += 1
       if result.length() >= 8 || extra >= 2 {
         return
@@ -242,6 +363,8 @@ fn goal_definition_bindings(
   pattern : Array[String],
   hole : String,
   subst : Array[(String, Array[String])],
+  rule_limit~ : Int32 = GOAL_RULE_CHECK_LIMIT,
+  match_limit~ : Int32 = GOAL_PATTERN_LIMIT,
 ) -> Array[Array[String]] {
   let result : Array[Array[String]] = []
   guard pattern.search(hole) is Some(position) else { return result }
@@ -281,8 +404,8 @@ fn goal_definition_bindings(
   for rule in search.rules {
     if result.length() == 3 ||
       tried == 24 ||
-      search.rule_checks >= GOAL_RULE_CHECK_LIMIT ||
-      search.matches >= GOAL_PATTERN_LIMIT {
+      search.rule_checks >= rule_limit ||
+      search.matches >= match_limit {
       break
     }
     let expression = rule.decl.expression
@@ -311,8 +434,8 @@ fn goal_definition_bindings(
     for cut in (split + 1)..<expression.length() {
       if result.length() == 3 ||
         tried == 24 ||
-        search.rule_checks >= GOAL_RULE_CHECK_LIMIT ||
-        search.matches >= GOAL_PATTERN_LIMIT {
+        search.rule_checks >= rule_limit ||
+        search.matches >= match_limit {
         break
       }
       if anchor == equiv && cut != split + 1 {
@@ -343,7 +466,7 @@ fn goal_definition_bindings(
       }
       tried += 1
       count_goal_rule(search, rule)
-      for binding in match_goal(search, rule, fixed, actual, []) {
+      for binding in match_goal(search, rule, fixed, actual, [], match_limit~) {
         if binding.length() != rule.variables.length() ||
           !goal_disjoint(search, rule, binding) {
           continue
@@ -369,6 +492,8 @@ fn goal_definition_bindings(
       }
     }
   }
-  search.definitions[key] = result
+  if search.rule_checks < rule_limit && search.matches < match_limit {
+    search.definitions[key] = result
+  }
   result
 }
